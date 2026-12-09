@@ -1,0 +1,14 @@
+name = "github"
+collects_with = "code"
+key_prefix = "github:"
+link_hosts = ["github.com"]
+owner_fields = ["github_login"]
+
+[options]
+host = "string"
+teams = "string_list"
+
+[kinds]
+github_pr_feedback = "PR feedback"
+github_mention = "Mention"
+github_review_request = "Review request"
