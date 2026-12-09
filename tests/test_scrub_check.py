@@ -37,6 +37,14 @@ def test_allowlisted_hosts_pass(tmp_path):
     assert hits(tmp_path, "https://github.com/a https://example.slack.com/b https://docs.devin.ai/c") == []
 
 
+def test_scheme_without_a_host_in_prose_passes(tmp_path):
+    assert hits(tmp_path, "the link must be `https:" + "//` and stays inside the allowlist") == []
+
+
+def test_allowlisted_name_before_userinfo_separator_fails(tmp_path):
+    assert hits(tmp_path, "https:" + "//github.com@" + "intra.corp.biz/x") == ["host"]
+
+
 def test_home_path_fails(tmp_path):
     assert hits(tmp_path, "/Users" + "/alice/x and /home" + "/bob/y") == ["home-path", "home-path"]
 

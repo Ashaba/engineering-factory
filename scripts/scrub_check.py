@@ -28,7 +28,7 @@ ALLOWED_HOSTS = (
 
 SLACK_ID = re.compile(r"\b[CUWSG](?=[A-Z0-9]*[0-9])[A-Z0-9]{8,}\b")
 PLACEHOLDER_SLACK_ID = re.compile(r"^[CUWSG]0+$")
-URL_HOST = re.compile(r"https?://([^/\s\"'<>)]+)")
+URL_HOST = re.compile(r"https?://(?:[^/\s@\"'<>)]*@)?([A-Za-z0-9.-]+)")
 HOME_PATH = re.compile(r"(?:/Users|/home)/[a-z][a-z0-9._-]*")
 CI_HOME_PATH = "/home/runner"
 
@@ -40,7 +40,7 @@ def slack_id_hits(line: str) -> list[str]:
 def host_hits(line: str) -> list[str]:
     hits: list[str] = []
     for match in URL_HOST.finditer(line):
-        host = match.group(1).rsplit("@", 1)[-1].split(":")[0].lower()
+        host = match.group(1).lower()
         if not any(host == allowed or host.endswith("." + allowed) for allowed in ALLOWED_HOSTS):
             hits.append("host")
     return hits
