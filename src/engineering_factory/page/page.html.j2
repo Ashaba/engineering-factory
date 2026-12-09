@@ -31,7 +31,7 @@
   .row-aged_out .marker { color: #8c959f; }
   .side { white-space: nowrap; }
   .age { font-variant-numeric: tabular-nums; color: #656d76; }
-  .over-a-day .age { color: #cf222e; font-weight: 600; }
+  .group-over_a_day .age { color: #cf222e; font-weight: 600; }
   a { color: #0969da; text-decoration: none; }
   a:hover { text-decoration: underline; }
   .empty { color: #656d76; padding: 10px 0; }
@@ -71,10 +71,10 @@
       </section>
     </aside>
     <main>
-{% for label, rows in view.sections %}
-      <div class="group{{ ' over-a-day' if loop.first and label == 'Waiting over a day' else '' }}">
-        <h3><span>{{ label }}</span><span class="muted">{{ rows | length }}</span></h3>
-{% for row in rows %}
+{% for section in view.sections %}
+      <div class="group group-{{ section.section }}">
+        <h3><span>{{ section.label }}</span><span class="muted">{{ section.rows | length }}</span></h3>
+{% for row in section.rows %}
         <div class="row row-{{ row.state }}">
           <span><span class="kind">{{ row.kind_label }}</span> {{ row.place }}: {{ row.needed_action }}{% if row.marker is not none %}<span class="marker">({{ row.marker }})</span>{% endif %}</span>
           <span class="side"><span class="age">{{ row.waited }}</span>{% if row.link is not none %} <a href="{{ row.link }}">{{ row.link_text }}</a>{% endif %}</span>
@@ -82,7 +82,7 @@
 {% endfor %}
       </div>
 {% else %}
-      <div class="empty">Nothing is waiting on you.</div>
+      <div class="empty">{{ view.empty_message }}</div>
 {% endfor %}
     </main>
   </div>

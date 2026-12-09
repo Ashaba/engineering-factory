@@ -9,6 +9,7 @@ import pytest
 from engineering_factory.config import MachineConfig, SourceConfig, WorkingWindow
 from engineering_factory.ledger import AGED_OUT_SHOWN, Ledger, LedgerItem, SourceStatus
 from engineering_factory.page.view import (
+    LocalClock,
     PageSection,
     PageView,
     RowView,
@@ -154,7 +155,7 @@ def view_with(
 
 
 def rows_of(view: PageView, label: str) -> tuple[RowView, ...]:
-    return dict(view.sections)[label]
+    return {section.label: section.rows for section in view.sections}[label]
 
 
 # --- helpers ---
@@ -214,17 +215,17 @@ def test_sections_by_wait(paths: FactoryPaths) -> None:
             aged_out(),
         ],
     )
-    assert [label for label, _ in view.sections] == ["Waiting over a day", "Under a day", "No reply seen"]
+    assert [section.label for section in view.sections] == ["Waiting over a day", "Under a day", "No reply seen"]
 
 
 def test_exactly_a_day_is_over_a_day(paths: FactoryPaths) -> None:
     view = view_with(paths, [item(waited=timedelta(hours=24))])
-    assert [label for label, _ in view.sections] == ["Waiting over a day"]
+    assert [section.label for section in view.sections] == ["Waiting over a day"]
 
 
 def test_empty_section_left_out(paths: FactoryPaths) -> None:
     view = view_with(paths, [item(waited=timedelta(hours=5))])
-    assert [label for label, _ in view.sections] == ["Under a day"]
+    assert [section.label for section in view.sections] == ["Under a day"]
 
 
 def test_no_items_means_no_sections(paths: FactoryPaths) -> None:
@@ -553,5 +554,120 @@ def test_render_needs_a_view_or_an_error() -> None:
         render(None, None)
 
 
-def test_empty_page_says_nothing_is_waiting(paths: FactoryPaths) -> None:
-    assert "Nothing is waiting on you" in render(view_with(paths), None)
+def test_empty_page_of_checked_sources_says_nothing_is_waiting(paths: FactoryPaths) -> None:
+    statuses = {GITHUB: checked_status(), SLACK: checked_status()}
+    view = view_with(paths, statuses=statuses, tick=tick_record(NOW - timedelta(minutes=4)))
+    assert view.empty_message == "Nothing is waiting on you."
+    assert "Nothing is waiting on you." in render(view, None)
+
+
+def test_empty_page_of_unchecked_sources_does_not_say_nothing_is_waiting(paths: FactoryPaths) -> None:
+    view = view_with(paths, tick=tick_record(NOW - timedelta(minutes=4)))
+    html = render(view, None)
+    assert view.empty_message == "No items to show. See Sources."
+    assert "No items to show. See Sources." in html
+    assert "Nothing is waiting" not in html
+
+
+def test_empty_page_with_one_failed_source_does_not_say_nothing_is_waiting(paths: FactoryPaths) -> None:
+    statuses = {GITHUB: checked_status(), SLACK: failed_status()}
+    view = view_with(paths, statuses=statuses, tick=tick_record(NOW - timedelta(minutes=4)))
+    assert view.empty_message == "No items to show. See Sources."
+
+
+def test_empty_page_with_no_configured_sources_does_not_say_nothing_is_waiting(paths: FactoryPaths) -> None:
+    view = view_with(paths, tick=tick_record(NOW - timedelta(minutes=4)), cfg=make_config())
+    assert view.empty_message == "No items to show. See Sources."
+
+
+def test_empty_page_with_checked_sources_but_a_failed_tick_does_not_say_nothing_is_waiting(paths: FactoryPaths) -> None:
+    statuses = {GITHUB: checked_status(), SLACK: checked_status()}
+    view = view_with(paths, statuses=statuses, tick=tick_record(NOW - timedelta(minutes=1), TickOutcome.FAILED, "boom"))
+    assert view.empty_message == "No items to show. See Sources."
+
+
+def test_empty_page_with_checked_sources_but_stale_does_not_say_nothing_is_waiting(paths: FactoryPaths) -> None:
+    statuses = {GITHUB: checked_status(), SLACK: checked_status()}
+    view = view_with(paths, statuses=statuses, tick=tick_record(local(8, 8)), now=local(8, 9))
+    assert view.empty_message == "No items to show. See Sources."
+
+
+def test_failed_tick_shows_a_banner_with_its_detail(paths: FactoryPaths) -> None:
+    view = view_with(paths, tick=tick_record(NOW - timedelta(minutes=1), TickOutcome.FAILED, "config error"))
+    assert view.stale_banner == "last tick failed at 15:03: config error"
+    assert "last tick failed at 15:03: config error" in render(view, None)
+
+
+def test_failed_tick_banner_without_detail(paths: FactoryPaths) -> None:
+    view = view_with(paths, tick=tick_record(NOW - timedelta(minutes=1), TickOutcome.FAILED))
+    assert view.stale_banner == "last tick failed at 15:03"
+
+
+def test_failed_tick_banner_shows_outside_the_window(paths: FactoryPaths) -> None:
+    view = view_with(paths, tick=tick_record(local(8, 19), TickOutcome.FAILED, "crash"), now=local(8, 19, 5))
+    assert view.stale_banner == "last tick failed at 19:00: crash"
+
+
+def test_stale_and_failed_tick_shows_the_stale_form(paths: FactoryPaths) -> None:
+    view = view_with(paths, tick=tick_record(local(8, 8), TickOutcome.FAILED, "config error"), now=local(8, 9))
+    assert view.stale_banner == "stale since 08:00: last tick failed: config error"
+
+
+def test_partial_tick_shows_no_banner(paths: FactoryPaths) -> None:
+    view = view_with(paths, tick=tick_record(NOW - timedelta(minutes=1), TickOutcome.PARTIAL, "slack failed"))
+    assert view.stale_banner is None
+
+
+# --- times from another day ---
+
+
+def test_time_from_today_is_plain() -> None:
+    assert LocalClock(local(8, 15), CHICAGO).show(local(8, 6, 30)) == "06:30"
+
+
+def test_time_from_a_recent_day_carries_the_weekday() -> None:
+    assert LocalClock(local(8, 9), CHICAGO).show(local(4, 18)) == "Fri 18:00"
+    assert LocalClock(local(8, 9), CHICAGO).show(local(7, 18)) == "Mon 18:00"
+
+
+def test_time_older_than_six_days_carries_the_date() -> None:
+    assert LocalClock(local(11, 9), CHICAGO).show(local(4, 18)) == "Fri 2026-12-04 18:00"
+    assert LocalClock(local(10, 18), CHICAGO).show(local(4, 18)) == "Fri 18:00"
+
+
+def test_today_is_judged_in_the_machine_time_zone() -> None:
+    late = datetime(2026, 12, 9, 2, 0, tzinfo=UTC)  # still Dec 8 in Chicago
+    assert LocalClock(late, CHICAGO).show(late - timedelta(hours=1)) == "19:00"
+
+
+def test_stale_banner_health_and_rail_carry_the_weekday(paths: FactoryPaths) -> None:
+    friday_failure = local(4, 18)
+    friday_check = local(4, 17)
+    row = item(source=SLACK, kind="slack_ask", checked_ago=NOW - friday_check)
+    view = view_with(
+        paths, [row], {SLACK: failed_status(at=friday_failure)}, tick_record(friday_failure), make_config(SLACK)
+    )
+    assert view.stale_banner == "stale since Fri 18:00: last tick ok"
+    assert view.health[0] == "last tick Fri 18:00 ok"
+    assert view.sources[0].text == "✗ auth_required at Fri 18:00, rows not rechecked since Fri 17:00"
+    assert rows_of(view, "Under a day")[0].marker == "not rechecked since Fri 17:00"
+
+
+def test_next_tick_is_none_when_already_past(paths: FactoryPaths) -> None:
+    long_tick = TickRecord(NOW - timedelta(minutes=20), NOW - timedelta(minutes=1), TickOutcome.OK, "")
+    assert view_with(paths, tick=long_tick).next_tick is None
+
+
+def test_over_a_day_style_keys_on_the_section_not_its_label(paths: FactoryPaths) -> None:
+    view = view_with(paths, [item(waited=timedelta(hours=30)), item("github:o/r#2", waited=timedelta(hours=2))])
+    html = render(view, None)
+    assert "group-over_a_day" in html
+    assert "group-under_a_day" in html
+    assert [section.section for section in view.sections] == [PageSection.OVER_A_DAY, PageSection.UNDER_A_DAY]
+
+
+def test_one_unknown_run_is_singular(paths: FactoryPaths) -> None:
+    spend = SpendLedger.load(paths.spend_file)
+    spend.record(Unknown(), NOW - timedelta(hours=2))
+    spend.save()
+    assert view_with(paths).health[-1] == "1 run cost unknown"
