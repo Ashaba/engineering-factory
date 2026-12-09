@@ -1,6 +1,7 @@
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -13,6 +14,7 @@ EXPECTED_FILE = "expected.json"
 EM_DASH = "—"
 
 SPECS = load_sources()
+AGENT_SPECS = [spec for spec in SPECS.values() if spec.collects_with is CollectsWith.AGENT]
 CASES = [
     (spec, fixture)
     for spec in SPECS.values()
@@ -26,7 +28,7 @@ def expectations(spec: SourceSpec) -> dict[str, object]:
     return json.loads((spec.folder / "fixtures" / EXPECTED_FILE).read_text())
 
 
-@pytest.mark.parametrize("spec,fixture", CASES, ids=lambda case: case.name if isinstance(case, Path) else case.name)
+@pytest.mark.parametrize("spec,fixture", CASES, ids=lambda case: case.name)
 def test_fixture(spec: SourceSpec, fixture: Path) -> None:
     expected = expectations(spec)[fixture.name]
     rules = ReportRules(spec.key_prefix, frozenset(spec.kinds), spec.link_hosts)
@@ -37,9 +39,11 @@ def test_fixture(spec: SourceSpec, fixture: Path) -> None:
         return
     match parse_report(fixture.read_text(), rules, RETURNED_AT):
         case Checked(items=items):
-            assert [(item.key, item.state) for item in items] == [tuple(pair) for pair in expected]  # pyright: ignore[reportUnknownVariableType, reportGeneralTypeIssues]
-        case Failed(reason=reason):
-            assert expected == {"failed": reason}
+            assert isinstance(expected, list)
+            expected_pairs = [(key, state) for key, state in cast(list[list[str]], expected)]
+            assert [(item.key, item.state) for item in items] == expected_pairs
+        case Failed(reason=reason, detail=detail):
+            assert expected == {"failed": reason, "detail": detail}
 
 
 def test_every_fixture_has_an_expectation() -> None:
@@ -52,9 +56,6 @@ def test_every_fixture_has_an_expectation() -> None:
 def test_every_agent_source_has_fixtures() -> None:
     assert AGENT_SPECS
     assert all((spec.folder / "fixtures" / EXPECTED_FILE).exists() for spec in AGENT_SPECS)
-
-
-AGENT_SPECS = [spec for spec in SPECS.values() if spec.collects_with is CollectsWith.AGENT]
 
 
 @pytest.mark.parametrize("spec", AGENT_SPECS, ids=lambda spec: spec.name)
