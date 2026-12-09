@@ -45,6 +45,23 @@ def test_allowlisted_name_before_userinfo_separator_fails(tmp_path):
     assert hits(tmp_path, "https:" + "//github.com@" + "intra.corp.biz/x") == ["host"]
 
 
+def test_query_string_cannot_hide_a_host_behind_an_allowlisted_name(tmp_path):
+    assert hits(tmp_path, "https:" + "//intra.corp.biz?x=a@github.com") == ["host"]
+    assert hits(tmp_path, "https:" + "//intra.corp.biz#a@github.com") == ["host"]
+
+
+def test_missing_words_file_is_an_error_not_a_clean_scan(tmp_path):
+    target = tmp_path / "f.md"
+    target.write_text("nothing to see")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--words", str(tmp_path / "typo.txt"), str(target)],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "typo.txt" in result.stderr
+
+
 def test_home_path_fails(tmp_path):
     assert hits(tmp_path, "/Users" + "/alice/x and /home" + "/bob/y") == ["home-path", "home-path"]
 

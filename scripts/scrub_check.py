@@ -28,7 +28,7 @@ ALLOWED_HOSTS = (
 
 SLACK_ID = re.compile(r"\b[CUWSG](?=[A-Z0-9]*[0-9])[A-Z0-9]{8,}\b")
 PLACEHOLDER_SLACK_ID = re.compile(r"^[CUWSG]0+$")
-URL_HOST = re.compile(r"https?://(?:[^/\s@\"'<>)]*@)?([A-Za-z0-9.-]+)")
+URL_HOST = re.compile(r"https?://(?:[^/?#\s@\"'<>)]*@)?([A-Za-z0-9.-]+)")
 HOME_PATH = re.compile(r"(?:/Users|/home)/[a-z][a-z0-9._-]*")
 CI_HOME_PATH = "/home/runner"
 
@@ -56,9 +56,7 @@ def private_word_hits(words_pattern: re.Pattern[str] | None, line: str) -> list[
     return ["private-word" for _ in words_pattern.finditer(line)]
 
 
-def load_words_pattern(words_file: Path | None) -> re.Pattern[str] | None:
-    if words_file is None or not words_file.is_file():
-        return None
+def load_words_pattern(words_file: Path) -> re.Pattern[str] | None:
     words = [word.strip() for word in words_file.read_text().splitlines() if word.strip()]
     if not words:
         return None
@@ -96,11 +94,16 @@ def tracked_files() -> list[Path]:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--words", type=Path, default=DEFAULT_WORDS_FILE, help="file of private words, one per line")
+    parser.add_argument("--words", type=Path, help="file of private words, one per line; must exist when given")
     parser.add_argument("paths", nargs="*", type=Path, help="files to scan; default is every tracked file")
     args = parser.parse_args(argv)
 
-    words_pattern = load_words_pattern(args.words)
+    words_file: Path | None = args.words
+    if words_file is None and DEFAULT_WORDS_FILE.is_file():
+        words_file = DEFAULT_WORDS_FILE
+    if words_file is not None and not words_file.is_file():
+        parser.error(f"words file not found: {words_file}")
+    words_pattern = load_words_pattern(words_file) if words_file is not None else None
     paths = args.paths or tracked_files()
     findings = [
         finding
