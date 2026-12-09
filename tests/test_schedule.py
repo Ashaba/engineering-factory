@@ -148,11 +148,18 @@ def test_macos_install_twice_is_idempotent(tmp_home: Path, paths: FactoryPaths, 
 def test_macos_bootout_of_an_entry_that_is_not_loaded_is_ignored(
     tmp_home: Path, paths: FactoryPaths, system: FakeSystem
 ) -> None:
-    system.answers["launchctl bootout"] = finished(stderr="Boot-out failed: 5: Input/output error", returncode=5)
+    system.answers["launchctl bootout"] = finished(stderr="Boot-out failed: 3: No such process", returncode=3)
 
     install(EXE, paths, "darwin", system)
 
     assert launch_agent(tmp_home, SERVE_LABEL).exists()
+
+
+def test_macos_bootout_that_fails_for_another_reason_fails_the_install(paths: FactoryPaths, system: FakeSystem) -> None:
+    system.answers["launchctl bootout"] = finished(stderr="Boot-out failed: 5: Input/output error\n", returncode=5)
+
+    with pytest.raises(ScheduleError, match=r"launchctl bootout.*Boot-out failed: 5"):
+        install(EXE, paths, "darwin", system)
 
 
 def test_macos_bootstrap_failure_names_the_command_and_the_first_stderr_line(
@@ -263,9 +270,10 @@ def test_linux_systemd_unit(tmp_home: Path, paths: FactoryPaths, system: FakeSys
         "[Install]",
         "WantedBy=default.target",
     ]
-    assert system.calls[-2:] == [
+    assert system.calls[-3:] == [
         ["systemctl", "--user", "daemon-reload"],
         ["systemctl", "--user", "enable", "--now", UNIT],
+        ["systemctl", "--user", "restart", UNIT],
     ]
     assert (paths.home / "logs").is_dir()
 
@@ -304,6 +312,18 @@ def test_remove_on_macos_takes_both_away(tmp_home: Path, paths: FactoryPaths, sy
         ["launchctl", "bootout", f"gui/{UID}/{SERVE_LABEL}"],
     ]
     assert len(lines) == 2
+
+
+def test_remove_on_macos_fails_on_a_bootout_error_that_is_not_not_loaded(
+    tmp_home: Path, paths: FactoryPaths, system: FakeSystem
+) -> None:
+    install(EXE, paths, "darwin", system)
+    system.answers["launchctl bootout"] = finished(stderr="Boot-out failed: 5: Input/output error\n", returncode=5)
+
+    with pytest.raises(ScheduleError, match=r"launchctl bootout.*Boot-out failed: 5"):
+        remove("darwin", system)
+
+    assert launch_agent(tmp_home, TICK_LABEL).exists()
 
 
 def test_remove_on_macos_with_nothing_installed_succeeds(tmp_home: Path, system: FakeSystem) -> None:
@@ -379,6 +399,18 @@ def test_entries_present_on_macos_names_the_entry_that_is_not_loaded(system: Fak
     assert TICK_LABEL not in detail
 
 
+def test_entries_present_on_macos_without_a_gui_domain_is_could_not_check(system: FakeSystem) -> None:
+    system.answers["launchctl print"] = finished(
+        stderr="Bad request.\nCould not find domain for user gui: 502\n", returncode=112
+    )
+
+    result, detail = entries_present("darwin", system)
+
+    assert result is UNKNOWN
+    assert "Bad request." in detail
+    assert "not loaded" not in detail
+
+
 def test_entries_present_could_not_check_without_launchctl(system: FakeSystem) -> None:
     system.answers["launchctl"] = AgentUnavailable("cannot start launchctl: No such file or directory")
 
@@ -433,6 +465,42 @@ def test_entries_present_on_linux_fails_when_the_service_is_not_enabled(
     assert result is FAIL
     assert UNIT in detail
     assert "crontab" not in detail
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        finished("disabled\n", returncode=1),
+        finished("masked\n", returncode=1),
+        finished("static\n", returncode=0),
+        finished("not-found\n", returncode=1),
+        finished(stderr="Failed to get unit file state for x: No such file or directory\n", returncode=1),
+    ],
+    ids=["disabled", "masked", "static", "not-found", "no-unit-file"],
+)
+def test_entries_present_on_linux_names_a_service_that_is_known_not_to_be_enabled(
+    paths: FactoryPaths, system: FakeSystem, answer: ProcessResult
+) -> None:
+    install(EXE, paths, "linux", system)
+    system.answers["systemctl"] = answer
+
+    result, detail = entries_present("linux", system)
+
+    assert result is FAIL
+    assert UNIT in detail
+
+
+def test_entries_present_on_linux_without_a_user_bus_is_could_not_check(
+    paths: FactoryPaths, system: FakeSystem
+) -> None:
+    install(EXE, paths, "linux", system)
+    system.answers["systemctl"] = finished(stderr="Failed to connect to bus: No medium found\n", returncode=1)
+
+    result, detail = entries_present("linux", system)
+
+    assert result is UNKNOWN
+    assert "Failed to connect to bus" in detail
+    assert "not enabled" not in detail
 
 
 def test_entries_present_on_linux_crontab_that_cannot_start_is_could_not_check(system: FakeSystem) -> None:

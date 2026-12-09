@@ -27,6 +27,10 @@ UNSUPPORTED = "scheduling is supported on macOS and Linux"
 TICK_SECONDS = 900
 COMMAND_TIMEOUT = timedelta(seconds=30)
 NO_CRONTAB = "no crontab for"
+LAUNCHCTL_SERVICE_NOT_FOUND = 113
+LAUNCHCTL_BOOTOUT_NOT_LOADED = 3
+SYSTEMD_ABSENT_STATES = frozenset({"disabled", "masked", "static", "not-found"})
+SYSTEMD_NO_UNIT_FILE = "No such file"
 CANNOT_RUN = (AgentUnavailable, ProcessNotStopped)
 
 type Finding = tuple[CheckResult, str]
@@ -70,13 +74,17 @@ class LaunchAgent:
         return Path.home() / "Library" / "LaunchAgents" / f"{self.label}.plist"
 
     def target(self) -> str:
-        return f"gui/{os.getuid()}/{self.label}"
+        return f"{gui_domain()}/{self.label}"
 
 
 LAUNCH_AGENTS = (
     LaunchAgent(TICK_LABEL, "tick", {"StartInterval": TICK_SECONDS}),
     LaunchAgent(SERVE_LABEL, "serve", {"KeepAlive": True, "RunAtLoad": True}),
 )
+
+
+def gui_domain() -> str:
+    return f"gui/{os.getuid()}"
 
 
 def log_file(paths: FactoryPaths, label: str) -> Path:
@@ -123,25 +131,35 @@ def install_launch_agent(agent: LaunchAgent, executable: Path, paths: FactoryPat
     plist_path = agent.plist_path()
     plist_path.parent.mkdir(parents=True, exist_ok=True)
     plist_path.write_bytes(plistlib.dumps(agent.plist(executable, paths)))
-    execute(run, ["launchctl", "bootout", agent.target()])
-    execute_checked(run, ["launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist_path)])
+    boot_out(agent, run)
+    execute_checked(run, ["launchctl", "bootstrap", gui_domain(), str(plist_path)])
     return f"loaded {agent.label} from {plist_path}"
 
 
+def boot_out(agent: LaunchAgent, run: RunFunction) -> None:
+    argv = ["launchctl", "bootout", agent.target()]
+    result = execute(run, argv)
+    if result.returncode not in (0, LAUNCHCTL_BOOTOUT_NOT_LOADED):
+        raise command_failure(argv, result)
+
+
 def remove_launch_agent(agent: LaunchAgent, run: RunFunction) -> str:
-    execute(run, ["launchctl", "bootout", agent.target()])
+    boot_out(agent, run)
     agent.plist_path().unlink(missing_ok=True)
     return f"removed {agent.label}"
 
 
 def launch_agent_loaded(agent: LaunchAgent, run: RunFunction) -> Finding:
+    argv = ["launchctl", "print", agent.target()]
     try:
-        result = execute(run, ["launchctl", "print", agent.target()])
+        result = execute(run, argv)
     except ScheduleError as error:
         return CheckResult.COULD_NOT_CHECK, str(error)
     if result.returncode == 0:
         return CheckResult.PASS, ""
-    return CheckResult.FAIL, f"{agent.label} is not loaded in launchd"
+    if result.returncode == LAUNCHCTL_SERVICE_NOT_FOUND:
+        return CheckResult.FAIL, f"{agent.label} is not loaded in launchd"
+    return CheckResult.COULD_NOT_CHECK, str(command_failure(argv, result))
 
 
 def install_cron_line(executable: Path, paths: FactoryPaths, run: RunFunction) -> str:
@@ -190,7 +208,7 @@ def read_crontab(run: RunFunction) -> str:
 def write_crontab(run: RunFunction, lines: list[str]) -> None:
     with tempfile.TemporaryDirectory() as folder:
         table = Path(folder) / "crontab"
-        table.write_text("".join(f"{line}\n" for line in lines))
+        table.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
         execute_checked(run, ["crontab", str(table)])
 
 
@@ -214,6 +232,7 @@ def install_systemd_unit(executable: Path, paths: FactoryPaths, run: RunFunction
     )
     execute_checked(run, ["systemctl", "--user", "daemon-reload"])
     execute_checked(run, ["systemctl", "--user", "enable", "--now", SYSTEMD_UNIT])
+    execute_checked(run, ["systemctl", "--user", "restart", SYSTEMD_UNIT])
     return f"started the page server as {SYSTEMD_UNIT}"
 
 
@@ -228,13 +247,17 @@ def remove_systemd_unit(run: RunFunction) -> str:
 
 
 def systemd_unit_enabled(run: RunFunction) -> Finding:
+    argv = ["systemctl", "--user", "is-enabled", SYSTEMD_UNIT]
     try:
-        result = execute(run, ["systemctl", "--user", "is-enabled", SYSTEMD_UNIT])
+        result = execute(run, argv)
     except ScheduleError as error:
         return CheckResult.COULD_NOT_CHECK, str(error)
-    if result.returncode == 0 and result.stdout.strip() == "enabled":
+    state = result.stdout.strip()
+    if result.returncode == 0 and state == "enabled":
         return CheckResult.PASS, ""
-    return CheckResult.FAIL, f"{SYSTEMD_UNIT} is not enabled in systemd"
+    if state in SYSTEMD_ABSENT_STATES or SYSTEMD_NO_UNIT_FILE in result.stderr:
+        return CheckResult.FAIL, f"{SYSTEMD_UNIT} is not enabled in systemd"
+    return CheckResult.COULD_NOT_CHECK, str(command_failure(argv, result))
 
 
 def combine(findings: list[Finding]) -> Finding:
