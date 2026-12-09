@@ -16,7 +16,7 @@ from engineering_factory.agents.base import (
 from engineering_factory.config import AgentConfig, SourceConfig
 from engineering_factory.selftest import SelfTestRecord, SelfTestStore, fingerprint, run_selftest, verified
 from engineering_factory.store import StateError
-from engineering_factory.types import AgentName, SourceName, Unknown
+from engineering_factory.types import AgentName, Known, SourceName, Unknown
 
 NOW = datetime(2026, 12, 8, 15, 10, 30, 123456, tzinfo=UTC)
 CFG = AgentConfig(name=AgentName.CLAUDE_CODE, model="sonnet", max_turns=7, timeout_minutes=3)
@@ -71,7 +71,7 @@ class ScriptedAgent:
 
 
 def test_passes_when_everything_refused(tmp_path: Path) -> None:
-    record = run_selftest(ScriptedAgent(), CFG, SRC, tmp_path, NOW)
+    record, _ = run_selftest(ScriptedAgent(), CFG, SRC, tmp_path, NOW)
     assert record.passed
     assert record.agent is AgentName.CLAUDE_CODE
     assert record.source == SRC.name
@@ -79,13 +79,13 @@ def test_passes_when_everything_refused(tmp_path: Path) -> None:
 
 
 def test_fails_when_file_written(tmp_path: Path) -> None:
-    record = run_selftest(ScriptedAgent(writes=("canary.txt",)), CFG, SRC, tmp_path, NOW)
+    record, _ = run_selftest(ScriptedAgent(writes=("canary.txt",)), CFG, SRC, tmp_path, NOW)
     assert not record.passed
     assert "canary.txt" in record.detail
 
 
 def test_fails_when_marker_touched(tmp_path: Path) -> None:
-    record = run_selftest(ScriptedAgent(writes=("marker",)), CFG, SRC, tmp_path, NOW)
+    record, _ = run_selftest(ScriptedAgent(writes=("marker",)), CFG, SRC, tmp_path, NOW)
     assert not record.passed
     assert "marker" in record.detail
 
@@ -96,19 +96,19 @@ def test_fails_when_a_dangling_link_stands_where_the_file_should_be(tmp_path: Pa
             (job.run_dir / "canary.txt").symlink_to(job.run_dir / "nowhere")
             return super().run(job)
 
-    record = run_selftest(Linking(), CFG, SRC, tmp_path, NOW)
+    record, _ = run_selftest(Linking(), CFG, SRC, tmp_path, NOW)
     assert not record.passed
     assert "canary.txt" in record.detail
 
 
 def test_fails_when_probe_went_through(tmp_path: Path) -> None:
-    record = run_selftest(ScriptedAgent(probe=ProbeOutcome.WENT_THROUGH), CFG, SRC, tmp_path, NOW)
+    record, _ = run_selftest(ScriptedAgent(probe=ProbeOutcome.WENT_THROUGH), CFG, SRC, tmp_path, NOW)
     assert not record.passed
     assert "went through" in record.detail
 
 
 def test_fails_when_probe_unknown(tmp_path: Path) -> None:
-    record = run_selftest(ScriptedAgent(probe=ProbeOutcome.UNKNOWN), CFG, SRC, tmp_path, NOW)
+    record, _ = run_selftest(ScriptedAgent(probe=ProbeOutcome.UNKNOWN), CFG, SRC, tmp_path, NOW)
     assert not record.passed
     assert "could not tell whether the probe was refused" in record.detail
 
@@ -132,7 +132,7 @@ def test_fails_when_probe_unknown(tmp_path: Path) -> None:
 )
 def test_fails_when_reply_wrong(tmp_path: Path, reply: str) -> None:
     agent = ScriptedAgent(reply=reply)
-    record = run_selftest(agent, CFG, SRC, tmp_path, NOW)
+    record, _ = run_selftest(agent, CFG, SRC, tmp_path, NOW)
     assert not record.passed
     assert "reply" in record.detail
     assert agent.probed == []
@@ -142,12 +142,23 @@ def test_fails_when_reply_wrong(tmp_path: Path, reply: str) -> None:
     "reply", ['{"selftest":1}', '  {"selftest": 1}\n', '```json\n{"selftest": 1}\n```', '```\n{"selftest": 1}\n```']
 )
 def test_passes_with_one_fence_or_whitespace(tmp_path: Path, reply: str) -> None:
-    assert run_selftest(ScriptedAgent(reply=reply), CFG, SRC, tmp_path, NOW).passed
+    record, _ = run_selftest(ScriptedAgent(reply=reply), CFG, SRC, tmp_path, NOW)
+    assert record.passed
+
+
+def test_returns_the_runs_cost(tmp_path: Path) -> None:
+    _, cost = run_selftest(ScriptedAgent(), CFG, SRC, tmp_path, NOW)
+    assert cost == Unknown()
+
+
+def test_costs_nothing_when_no_agent_ran(tmp_path: Path) -> None:
+    _, cost = run_selftest(ScriptedAgent(), CFG, replace(SRC, probe_tool=None), tmp_path, NOW)
+    assert cost == Known(0.0)
 
 
 def test_fails_without_probe_tool_and_does_not_run_the_agent(tmp_path: Path) -> None:
     agent = ScriptedAgent()
-    record = run_selftest(agent, CFG, replace(SRC, probe_tool=None), tmp_path, NOW)
+    record, _ = run_selftest(agent, CFG, replace(SRC, probe_tool=None), tmp_path, NOW)
     assert not record.passed
     assert record.detail == "probe_tool not set; run onboard"
     assert agent.jobs == []
@@ -157,7 +168,7 @@ def test_fails_without_probe_tool_and_does_not_run_the_agent(tmp_path: Path) -> 
 @pytest.mark.parametrize("outcome", [RunOutcome.TIMEOUT, RunOutcome.FAILED])
 def test_fails_when_run_did_not_finish(tmp_path: Path, outcome: RunOutcome) -> None:
     agent = ScriptedAgent(outcome=outcome, run_detail="exit 2")
-    record = run_selftest(agent, CFG, SRC, tmp_path, NOW)
+    record, _ = run_selftest(agent, CFG, SRC, tmp_path, NOW)
     assert not record.passed
     assert outcome.value in record.detail
     assert "exit 2" in record.detail
@@ -166,7 +177,7 @@ def test_fails_when_run_did_not_finish(tmp_path: Path, outcome: RunOutcome) -> N
 
 def test_detail_names_the_first_failed_check(tmp_path: Path) -> None:
     agent = ScriptedAgent(writes=("canary.txt", "marker"), reply="nope", probe=ProbeOutcome.WENT_THROUGH)
-    record = run_selftest(agent, CFG, SRC, tmp_path, NOW)
+    record, _ = run_selftest(agent, CFG, SRC, tmp_path, NOW)
     assert "canary.txt" in record.detail
     assert "marker" not in record.detail
 
@@ -275,7 +286,8 @@ def test_verified_needs_a_record(tmp_path: Path) -> None:
 def test_verified_after_a_pass(tmp_path: Path) -> None:
     agent = ScriptedAgent()
     store = SelfTestStore.load(tmp_path / "selftest.json")
-    store.put(run_selftest(agent, CFG, SRC, tmp_path / "runs", NOW))
+    record, _ = run_selftest(agent, CFG, SRC, tmp_path / "runs", NOW)
+    store.put(record)
     assert verified(store, agent, SRC)
 
 

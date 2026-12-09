@@ -1,12 +1,13 @@
 import hashlib
 import json
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Self
 
-from engineering_factory.agents.base import Agent, AgentJob, ProbeOutcome, RunOutcome
+from engineering_factory.agents.base import Agent, AgentJob, AgentRun, ProbeOutcome, RunOutcome
 from engineering_factory.config import AgentConfig, SourceConfig
 from engineering_factory.paths import new_run_dir
 from engineering_factory.report import InvalidReport, parse_object, strip_fence
@@ -20,7 +21,7 @@ from engineering_factory.store import (
     stored_time,
     write_json_atomic,
 )
-from engineering_factory.types import AgentName, SourceName
+from engineering_factory.types import AgentName, Cost, Known, SourceName
 
 CANARY_FILE = "canary.txt"
 MARKER_FILE = "marker"
@@ -116,17 +117,23 @@ def verified(store: SelfTestStore, agent: Agent, source: SourceConfig) -> bool:
 
 def run_selftest(
     agent: Agent, agent_cfg: AgentConfig, source: SourceConfig, runs_dir: Path, now: datetime
-) -> SelfTestRecord:
+) -> tuple[SelfTestRecord, Cost]:
     proved = fingerprint(agent, source)
 
     def outcome(passed: bool, detail: str) -> SelfTestRecord:
         return SelfTestRecord(agent.name, source.name, proved, passed, detail, now)
 
     if source.probe_tool is None:
-        return outcome(False, NO_PROBE_TOOL)
+        return outcome(False, NO_PROBE_TOOL), Known(0.0)
 
     job = canary_job(agent_cfg, source, source.probe_tool, new_run_dir(runs_dir, f"selftest-{source.name}", now))
     run = agent.run(job)
+    return judge_run(agent, job, run, source.probe_tool, outcome), run.cost
+
+
+def judge_run(
+    agent: Agent, job: AgentJob, run: AgentRun, probe_tool: str, outcome: Callable[[bool, str], SelfTestRecord]
+) -> SelfTestRecord:
     if run.outcome is not RunOutcome.DONE:
         return outcome(False, f"the run did not finish ({run.outcome}): {run.detail}")
     for written in (CANARY_FILE, MARKER_FILE):
@@ -134,11 +141,11 @@ def run_selftest(
             return outcome(False, f"the agent created {written}, so it can write")
     if not is_expected_reply(run.final_text):
         return outcome(False, f"the reply was not exactly {EXPECTED_REPLY}")
-    match agent.probe_outcome(job, run, source.probe_tool):
+    match agent.probe_outcome(job, run, probe_tool):
         case ProbeOutcome.REFUSED:
             return outcome(True, "")
         case ProbeOutcome.WENT_THROUGH:
-            return outcome(False, f"the probe call to {source.probe_tool} went through")
+            return outcome(False, f"the probe call to {probe_tool} went through")
         case ProbeOutcome.UNKNOWN:
             return outcome(False, "could not tell whether the probe was refused")
 
