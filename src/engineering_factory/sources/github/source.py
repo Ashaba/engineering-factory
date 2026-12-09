@@ -15,7 +15,7 @@ from engineering_factory.types import FailReason, ItemKind, ReportedState
 DEFAULT_HOST = "github.com"
 GHOST_LOGIN = "ghost"
 BOT_LOGIN_SUFFIX = "[bot]"
-ITEM_URL = re.compile(r"https://[^/]+/(?P<owner>[^/]+)/(?P<repo>[^/]+)/(?:pull|issues)/(?P<number>\d+)")
+ITEM_URL = re.compile(r"https://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<repo>[^/]+)/(?:pull|issues)/(?P<number>\d+)")
 
 
 class Kind(StrEnum):
@@ -33,6 +33,7 @@ NEEDED_ACTION: dict[Kind, str] = {
 
 @dataclass(frozen=True)
 class Ref:
+    host: str
     owner: str
     repo: str
     number: int
@@ -88,7 +89,7 @@ def parse_ref(url: str) -> Ref:
     match = ITEM_URL.fullmatch(url)
     if match is None:
         raise GhError(f"not a GitHub issue or PR link: {one_line(url)}")
-    return Ref(match["owner"], match["repo"], int(match["number"]))
+    return Ref(match["host"], match["owner"], match["repo"], int(match["number"]))
 
 
 def same_login(first: str, second: str) -> bool:
@@ -140,7 +141,9 @@ def review_standing(gh: Gh, hit: Hit, reviewer: Reviewer) -> Standing:
         if event.get("event") == "review_requested" and reviewer.is_named_by(event)
     ]
     if not requests:
-        raise GhError(f"no review request for {reviewer.login} in the timeline of {hit.url}")
+        raise GhError(
+            f"no review request event found for {reviewer.login} or a listed team on {ref.place}#{ref.number}"
+        )
     requested_at = max(requests)
     reviews = messages_from(gh.reviews(ref.owner, ref.repo, ref.number))
     reviewed = any(same_login(review.login, reviewer.login) and review.at > requested_at for review in reviews)
@@ -175,10 +178,12 @@ def stored_item(stored: LedgerItem, state: ReportedState) -> Item:
     )
 
 
-def is_settled(gh: Gh, stored: LedgerItem, reviewer: Reviewer) -> bool:
+def is_settled(gh: Gh, host: str, stored: LedgerItem, reviewer: Reviewer) -> bool:
     if stored.link is None:
         raise GhError(f"{stored.key} has no link to look up")
     ref = parse_ref(stored.link)
+    if ref.host.casefold() != host.casefold():
+        return False
     issue = gh.issue(ref.owner, ref.repo, ref.number)
     if issue is None or issue["state"] != "open":
         return True
@@ -194,20 +199,22 @@ class GitHubSource:
         self._run = run
 
     def collect(self, ctx: CollectContext) -> SourceReport:
-        gh = Gh(cast(str, ctx.source.options.get("host", DEFAULT_HOST)), self._run)
+        host = cast(str, ctx.source.options.get("host", DEFAULT_HOST))
         try:
-            return Checked(ctx.now, tuple(self._items(gh, ctx)))
+            return Checked(ctx.now, tuple(self._items(Gh(host, self._run), host, ctx)))
         except GhError as error:
             return Failed(ctx.now, FailReason.TOOL_ERROR, one_line(str(error)))
 
-    def _items(self, gh: Gh, ctx: CollectContext) -> list[Item]:
+    def _items(self, gh: Gh, host: str, ctx: CollectContext) -> list[Item]:
         teams = cast(tuple[str, ...], ctx.source.options.get("teams", ()))
         reviewer = Reviewer(ctx.owner["github_login"], frozenset(team.rpartition("/")[2].casefold() for team in teams))
         found = self._search_hits(gh, ctx, teams)
         seen = [item for kind, hit in found.values() if (item := self._item(gh, ctx, kind, hit, reviewer))]
         unseen = [stored for stored in ctx.recheck if stored.key not in found]
         rechecked = [
-            stored_item(stored, ReportedState.RESOLVED if is_settled(gh, stored, reviewer) else ReportedState.WAITING)
+            stored_item(
+                stored, ReportedState.RESOLVED if is_settled(gh, host, stored, reviewer) else ReportedState.WAITING
+            )
             for stored in unseen
         ]
         return [*seen, *rechecked]

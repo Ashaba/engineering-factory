@@ -9,7 +9,7 @@ from engineering_factory.report import one_line
 
 GH_TIMEOUT = timedelta(seconds=60)
 PAGE_SIZE = 100
-NOT_FOUND_MARK = "HTTP 404"
+GONE_MARKS = ("HTTP 404", "HTTP 410")
 
 type Json = dict[str, Any]
 
@@ -29,6 +29,8 @@ class Gh:
 
     def search(self, query: str) -> list[Json]:
         pages = self._pages("search/issues", {"q": query})
+        if any(page["incomplete_results"] for page in pages):
+            raise GhError(f"search results incomplete for: {one_line(query)}")
         return [hit for page in pages for hit in cast(list[Json], page["items"])]
 
     def comments(self, owner: str, repo: str, number: int, *, pull_request: bool) -> list[Json]:
@@ -76,7 +78,7 @@ class Gh:
             raise GhError(f"gh did not answer within {GH_TIMEOUT.seconds} seconds")
         if result.returncode != 0:
             detail = one_line(result.stderr)
-            raise (GhNotFound if NOT_FOUND_MARK in result.stderr else GhError)(f"gh failed: {detail}")
+            raise (GhNotFound if any(mark in result.stderr for mark in GONE_MARKS) else GhError)(f"gh failed: {detail}")
         try:
             return json.loads(result.stdout)
         except ValueError as error:

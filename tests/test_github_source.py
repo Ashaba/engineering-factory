@@ -100,7 +100,7 @@ class FakeGh:
         (self.tmp_path / "responses.json").write_text(json.dumps(self.responses))
 
     def search(self, query: str, *hits: dict[str, Any]) -> None:
-        self.respond(f"search/issues?q={query}", {"items": list(hits)})
+        self.respond(f"search/issues?q={query}", {"incomplete_results": False, "items": list(hits)})
 
     def conversation(
         self,
@@ -362,7 +362,8 @@ def test_review_request_without_a_request_event_fails_the_report(gh: FakeGh) -> 
     report = gh.source().collect(make_context())
     assert isinstance(report, Failed)
     assert report.reason is FailReason.TOOL_ERROR
-    assert PR_URL in report.detail
+    assert "no review request event found" in report.detail
+    assert "acme/widgets#7" in report.detail
 
 
 def test_pr_in_two_lists_is_one_item(gh: FakeGh) -> None:
@@ -408,6 +409,28 @@ def test_unseen_open_item_resolved_when_gone(gh: FakeGh) -> None:
     gh.respond("repos/acme/widgets/issues/7", exit_code=1, stderr="gh: Not Found (HTTP 404)")
     [item] = collect_items(gh, make_context(recheck=[stored_item()]))
     assert item.state is ReportedState.RESOLVED
+
+
+def test_unseen_open_item_resolved_when_deleted(gh: FakeGh) -> None:
+    gh.respond("repos/acme/widgets/issues/7", exit_code=1, stderr="gh: Gone (HTTP 410)")
+    [item] = collect_items(gh, make_context(recheck=[stored_item()]))
+    assert item.state is ReportedState.RESOLVED
+
+
+def test_stored_item_on_another_host_is_reported_as_stored_and_not_looked_up(gh: FakeGh) -> None:
+    elsewhere = "https://github.other.example.com/acme/widgets/pull/7"
+    stored = stored_item(elsewhere)
+    [item] = collect_items(gh, make_context(recheck=[stored]))
+    assert (item.key, item.state, item.waiting_since) == (stored.key, ReportedState.WAITING, stored.waiting_since)
+    assert not any(call[-1].startswith("repos/") for call in gh.calls())
+
+
+def test_incomplete_search_results_fail_the_report(gh: FakeGh) -> None:
+    gh.respond(f"search/issues?q={FEEDBACK_QUERY}", {"incomplete_results": True, "items": [hit()]})
+    report = gh.source().collect(make_context())
+    assert isinstance(report, Failed)
+    assert report.reason is FailReason.TOOL_ERROR
+    assert "search results incomplete" in report.detail
 
 
 def test_unseen_review_request_resolved_when_no_longer_requested(gh: FakeGh) -> None:
@@ -517,7 +540,7 @@ def test_every_call_gets_sixty_seconds() -> None:
 
     def record(argv: Sequence[str], cwd: Path, timeout: timedelta) -> ProcessResult:
         timeouts.append(timeout)
-        return ProcessResult(0, json.dumps([{"items": []}]), "", timed_out=False)
+        return ProcessResult(0, json.dumps([{"incomplete_results": False, "items": []}]), "", timed_out=False)
 
     GitHubSource(record).collect(make_context())
     assert timeouts
@@ -527,7 +550,12 @@ def test_every_call_gets_sixty_seconds() -> None:
 def test_gh_flattens_every_page() -> None:
     def pages(argv: Sequence[str], cwd: Path, timeout: timedelta) -> ProcessResult:
         body = (
-            [{"items": [{"id": 1}]}, {"items": [{"id": 2}]}] if "search/issues" in argv else [[{"id": 3}], [{"id": 4}]]
+            [
+                {"incomplete_results": False, "items": [{"id": 1}]},
+                {"incomplete_results": False, "items": [{"id": 2}]},
+            ]
+            if "search/issues" in argv
+            else [[{"id": 3}], [{"id": 4}]]
         )
         return ProcessResult(0, json.dumps(body), "", timed_out=False)
 
