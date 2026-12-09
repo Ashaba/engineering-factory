@@ -67,6 +67,22 @@ def get(running: Running, path: str, host: str | None = None) -> Reply:
     return request(running, "GET", path, None if host is None else (host,))
 
 
+def raw_exchange(running: Running, payload: bytes) -> bytes:
+    with socket.create_connection(("127.0.0.1", running.port), timeout=10) as connection:
+        connection.sendall(payload)
+        chunks: list[bytes] = []
+        while chunk := connection.recv(4096):
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def status_and_headers(raw: bytes) -> tuple[int, dict[str, str]]:
+    head, _, _ = raw.partition(b"\r\n\r\n")
+    status_line, *header_lines = head.decode().split("\r\n")
+    headers = dict(line.split(": ", 1) for line in header_lines)
+    return int(status_line.split()[1]), headers
+
+
 def write_machine(paths: FactoryPaths, tmp_path: Path, port: int = 8765) -> None:
     persona = tmp_path / "persona-root"
     (persona / "persona").mkdir(parents=True, exist_ok=True)
@@ -177,6 +193,37 @@ def test_security_headers_on_every_response(
     assert headers["X-Content-Type-Options"] == "nosniff"
     assert headers["Referrer-Policy"] == "no-referrer"
     assert not any(key.lower().startswith("access-control") for key in headers)
+
+
+def assert_security_headers(headers: dict[str, str]) -> None:
+    assert headers["Cache-Control"] == "no-store"
+    assert "default-src 'none'" in headers["Content-Security-Policy"]
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["Referrer-Policy"] == "no-referrer"
+
+
+def test_malformed_request_line_gets_400_with_the_security_headers(
+    server: Running, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status, headers = status_and_headers(raw_exchange(server, b"GET /a b HTTP/1.1\r\n\r\n"))
+    assert status == 400
+    assert_security_headers(headers)
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_over_long_request_line_gets_414_with_the_security_headers(
+    server: Running, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status, headers = status_and_headers(raw_exchange(server, b"GET /" + b"a" * 70_000 + b" HTTP/1.1\r\n\r\n"))
+    assert status == 414
+    assert_security_headers(headers)
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_unknown_verb_gets_501_with_the_security_headers(server: Running) -> None:
+    reply = request(server, "BREW", "/")
+    assert reply.status == 501
+    assert_security_headers(dict(reply.headers))
 
 
 def test_security_headers_on_500(server: Running) -> None:

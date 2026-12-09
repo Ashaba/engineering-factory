@@ -72,7 +72,8 @@ class PageHandler(BaseHTTPRequestHandler):
         super().end_headers()
 
     def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
-        self.log_message("%s %s %s", self.command, self.path.partition("?")[0], code)
+        method_and_target = " ".join(word.partition("?")[0] for word in self.requestline.split()[:2])
+        self.log_message("%s %s", method_and_target, code)
 
     def do_GET(self) -> None:
         if not self.host_is_allowed():
@@ -109,4 +110,3 @@ class PageHandler(BaseHTTPRequestHandler):
 
 def make_server(paths: FactoryPaths, port: int, clock: Callable[[], datetime] = utc_now) -> ThreadingHTTPServer:
     return PageServer(paths, port, clock)
-
