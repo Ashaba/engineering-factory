@@ -214,7 +214,8 @@ Under "Sources" on the page, each source shows one of:
 - `not checked yet`: no check has run.
 
 When a source fails, its rows stay on the page, marked `(not rechecked since <time>)`. A failed check never clears
-them.
+them. A check that worked but left out a row you still wait on marks that row the same way. The agent may have lost
+the thread, or the check may have reached its limit. The row stays until a later check reports it again or it ages out.
 
 The reason is one of:
 

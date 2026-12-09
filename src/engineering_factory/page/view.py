@@ -122,7 +122,7 @@ def link_text(url: str) -> str:
 def row_state(item: LedgerItem, status: SourceStatus | None) -> RowState:
     if item.state is ItemState.AGED_OUT:
         return RowState.AGED_OUT
-    if status is not None and status.last_failure is not None and status.last_failure.checked_at > item.last_checked_at:
+    if status is not None and item.last_checked_at < status.last_attempt:
         return RowState.NOT_RECHECKED
     return RowState.WAITING
 

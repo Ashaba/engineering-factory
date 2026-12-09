@@ -201,6 +201,14 @@ def test_row_state_waiting() -> None:
     assert row_state(item(), None) is RowState.WAITING
 
 
+def test_row_state_not_rechecked_when_a_successful_check_left_the_item_out() -> None:
+    assert row_state(item(checked_ago=timedelta(hours=2)), checked_status()) is RowState.NOT_RECHECKED
+
+
+def test_row_state_waiting_when_the_check_reported_the_item() -> None:
+    assert row_state(item(checked_ago=timedelta(minutes=4)), checked_status()) is RowState.WAITING
+
+
 def test_row_state_not_rechecked_when_failure_is_newer_than_the_check() -> None:
     assert row_state(item(checked_ago=timedelta(hours=2)), failed_status()) is RowState.NOT_RECHECKED
 
@@ -290,6 +298,14 @@ def test_item_from_a_source_that_is_gone_uses_the_raw_kind(paths: FactoryPaths) 
 def test_not_rechecked_marker(paths: FactoryPaths) -> None:
     stale_check = item(source=SLACK, kind="slack_ask", checked_ago=timedelta(hours=2))
     view = view_with(paths, [stale_check], {SLACK: failed_status()})
+    row = rows_of(view, "Under a day")[0]
+    assert row.state is RowState.NOT_RECHECKED
+    assert row.marker == "not rechecked since 13:04"
+
+
+def test_open_item_left_out_of_a_checked_report_shows_not_rechecked(paths: FactoryPaths) -> None:
+    left_out = item(source=SLACK, kind="slack_ask", checked_ago=timedelta(hours=2))
+    view = view_with(paths, [left_out], {SLACK: checked_status()})
     row = rows_of(view, "Under a day")[0]
     assert row.state is RowState.NOT_RECHECKED
     assert row.marker == "not rechecked since 13:04"
