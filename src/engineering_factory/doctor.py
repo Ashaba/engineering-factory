@@ -1,4 +1,5 @@
 import http.client
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -19,6 +20,7 @@ from engineering_factory.onboard import persona_installed
 from engineering_factory.page.server import LOOPBACK, PAGE_PATH
 from engineering_factory.paths import FactoryPaths
 from engineering_factory.report import one_line
+from engineering_factory.schedule import entries_present
 from engineering_factory.selftest import SelfTestStore, verified
 from engineering_factory.sources import SourceError, load_sources
 from engineering_factory.sources.github.source import DEFAULT_HOST
@@ -73,16 +75,22 @@ def run_doctor(
     run: RunFunction = run_contained,
     http_get: PageGet = fetch_status,
     agent_for: Callable[[AgentConfig], Agent] = agents.agent_for,
+    platform: str = sys.platform,
 ) -> list[Check]:
     cfg, config_check = check_config(paths)
     if cfg is None:
-        return [config_check, *(could_not_check(name, CONFIG_NOT_LOADED) for name in DEPENDS_ON_CONFIG)]
+        return [
+            config_check,
+            *(could_not_check(name, CONFIG_NOT_LOADED) for name in DEPENDS_ON_CONFIG),
+            check_scheduler(platform, run),
+        ]
     return [
         config_check,
         check_persona(cfg),
         *check_agents(cfg, paths, run, agent_for),
         *check_github(cfg, run),
         check_page(cfg.page_port, http_get),
+        check_scheduler(platform, run),
     ]
 
 
@@ -181,3 +189,8 @@ def check_page(port: int, http_get: PageGet) -> Check:
     if status == HTTPStatus.OK:
         return passed("page")
     return failed("page", f"page on {LOOPBACK}:{port} answered {status}")
+
+
+def check_scheduler(platform: str, run: RunFunction) -> Check:
+    result, detail = entries_present(platform, run)
+    return Check("scheduler", result, detail)

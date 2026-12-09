@@ -1,9 +1,9 @@
 import socket
 import threading
+from functools import partial
 from pathlib import Path
 
 import pytest
-from engineering_factory.doctor import Check, fetch_status, run_doctor
 from onboarding_support import (
     NOW,
     RULES_LIST,
@@ -17,8 +17,10 @@ from onboarding_support import (
 from engineering_factory import cli
 from engineering_factory.agents.base import AgentUnavailable, ProcessNotStopped, ProcessResult
 from engineering_factory.config import load_config
+from engineering_factory.doctor import Check, fetch_status, run_doctor
 from engineering_factory.page.server import make_server
 from engineering_factory.paths import FactoryPaths
+from engineering_factory.schedule import CRON_MARKER
 from engineering_factory.selftest import SelfTestRecord, SelfTestStore, fingerprint
 from engineering_factory.sources import load_sources
 from engineering_factory.types import AgentName, CheckResult, SourceName
@@ -27,13 +29,22 @@ SLACK = SourceName("slack")
 PORT = 8765
 PASS, FAIL, UNKNOWN = CheckResult.PASS, CheckResult.FAIL, CheckResult.COULD_NOT_CHECK
 GH_AUTH = ["gh", "auth", "status", "--hostname", "github.com"]
+CRONTAB_LIST = ["crontab", "-l"]
+IS_ENABLED = ["systemctl", "--user", "is-enabled", "engineering-factory-serve.service"]
 
 
 class Machine:
     def __init__(self, tmp_path: Path, home: Path, **options: object) -> None:
         self.paths, self.persona = make_factory(tmp_path, **options)  # type: ignore[arg-type]
         self.agent = FakeAgent()
-        self.run = ScriptedRun({"gh": finished("Logged in"), "devin": finished(RULES_LIST)})
+        self.run = ScriptedRun(
+            {
+                "gh": finished("Logged in"),
+                "devin": finished(RULES_LIST),
+                "crontab": finished(f"*/15 * * * * run tick {CRON_MARKER}\n"),
+                "systemctl": finished("enabled\n"),
+            }
+        )
         self.statuses: list[int | Exception] = [200]
         self.ports: list[int] = []
         install_claude_persona(home, self.persona)
@@ -52,7 +63,7 @@ class Machine:
         return answer
 
     def doctor(self) -> dict[str, Check]:
-        checks = run_doctor(self.paths, self.run, self.http_get, lambda _cfg: self.agent)
+        checks = run_doctor(self.paths, self.run, self.http_get, lambda _cfg: self.agent, "linux")
         names = [check.name for check in checks]
         assert len(names) == len(set(names))
         return {check.name: check for check in checks}
@@ -79,8 +90,9 @@ def test_doctor_all_pass(machine: Machine) -> None:
         "claude-code self-test slack": PASS,
         "github auth": PASS,
         "page": PASS,
+        "scheduler": PASS,
     }
-    assert machine.run.calls == [GH_AUTH]
+    assert machine.run.calls == [GH_AUTH, CRONTAB_LIST, IS_ENABLED]
     assert machine.ports == [PORT]
     assert machine.agent.jobs == []
 
@@ -93,10 +105,11 @@ def test_doctor_config_that_does_not_load_makes_the_rest_could_not_check(tmp_pat
 
     assert checks["config"].result is FAIL
     assert "monthly_usd" in checks["config"].detail or "missing" in checks["config"].detail
-    others = [check for name, check in checks.items() if name != "config"]
+    others = [check for name, check in checks.items() if name not in ("config", "scheduler")]
     assert others and all(check.result is UNKNOWN for check in others)
     assert all(check.detail == "config did not load" for check in others)
-    assert machine.run.calls == []
+    assert checks["scheduler"].result is PASS
+    assert machine.run.calls == [CRONTAB_LIST, IS_ENABLED]
     assert machine.ports == []
 
 
@@ -195,7 +208,7 @@ def test_doctor_agent_with_no_adapter_is_could_not_check(machine: Machine) -> No
 
     checks = {
         check.name: check
-        for check in run_doctor(machine.paths, machine.run, machine.http_get, no_adapter)  # type: ignore[arg-type]
+        for check in run_doctor(machine.paths, machine.run, machine.http_get, no_adapter, "linux")  # type: ignore[arg-type]
     }
 
     assert checks["claude-code self-test slack"].result is UNKNOWN
@@ -249,7 +262,7 @@ def test_doctor_has_no_github_check_when_the_source_is_not_configured(machine: M
     checks = machine.doctor()
 
     assert "github auth" not in checks
-    assert machine.run.calls == []
+    assert machine.run.calls == [CRONTAB_LIST, IS_ENABLED]
 
 
 def test_doctor_checks_the_configured_github_host(machine: Machine) -> None:
@@ -258,7 +271,7 @@ def test_doctor_checks_the_configured_github_host(machine: Machine) -> None:
 
     machine.doctor()
 
-    assert machine.run.calls == [["gh", "auth", "status", "--hostname", "git.example.test"]]
+    assert machine.run.calls[0] == ["gh", "auth", "status", "--hostname", "git.example.test"]
 
 
 @pytest.mark.parametrize(
@@ -281,6 +294,41 @@ def test_doctor_page_with_another_status_fails_naming_it(machine: Machine, statu
 
     assert check.result is FAIL
     assert str(status) in check.detail
+
+
+def test_doctor_scheduler_missing_fails_naming_the_entry(machine: Machine) -> None:
+    machine.run.answers["crontab"] = finished("0 * * * * /usr/bin/true\n")
+
+    check = machine.doctor()["scheduler"]
+
+    assert check.result is FAIL
+    assert "crontab" in check.detail
+
+
+def test_doctor_scheduler_that_cannot_be_asked_is_could_not_check(machine: Machine) -> None:
+    machine.run.answers["systemctl"] = AgentUnavailable("cannot start systemctl: No such file or directory")
+
+    check = machine.doctor()["scheduler"]
+
+    assert check.result is UNKNOWN
+    assert "systemctl" in check.detail
+
+
+def test_doctor_scheduler_on_an_unsupported_platform_is_could_not_check(machine: Machine) -> None:
+    checks = run_doctor(machine.paths, machine.run, machine.http_get, lambda _cfg: machine.agent, "win32")
+
+    scheduler = next(check for check in checks if check.name == "scheduler")
+    assert scheduler.result is UNKNOWN
+    assert scheduler.detail == "scheduling is supported on macOS and Linux"
+
+
+def test_doctor_scheduler_on_macos_asks_launchctl(machine: Machine) -> None:
+    machine.run.answers["launchctl"] = finished("service = engineering-factory")
+
+    checks = run_doctor(machine.paths, machine.run, machine.http_get, lambda _cfg: machine.agent, "darwin")
+
+    assert next(check for check in checks if check.name == "scheduler").result is PASS
+    assert [call[:2] for call in machine.run.calls if call[0] == "launchctl"] == [["launchctl", "print"]] * 2
 
 
 def test_fetch_status_asks_the_running_page_server_with_its_own_host(tmp_path: Path) -> None:
@@ -334,10 +382,12 @@ def test_cli_doctor_runs_for_real_without_a_machine_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("ENGINEERING_FACTORY_HOME", str(tmp_path / "factory"))
+    monkeypatch.setattr(cli, "run_doctor", partial(run_doctor, platform="win32"))
 
     assert cli.main(["doctor"]) == 1
 
     lines = capsys.readouterr().out.splitlines()
     assert lines[0].startswith("fail config")
     assert all(line.startswith("could not check") for line in lines[1:])
+    assert lines[-1].startswith("could not check scheduler")
     assert not FactoryPaths(tmp_path / "factory").machine_toml.exists()

@@ -37,6 +37,10 @@ class FactoryPaths:
         return self.home / "runs"
 
     @property
+    def logs_dir(self) -> Path:
+        return self.home / "logs"
+
+    @property
     def scrub_words(self) -> Path:
         return self.home / "scrub-words.txt"
 

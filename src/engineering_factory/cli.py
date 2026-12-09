@@ -1,13 +1,16 @@
 import argparse
 import errno
+import shutil
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from engineering_factory.config import ConfigError, load_config
 from engineering_factory.doctor import run_doctor
 from engineering_factory.onboard import onboard
 from engineering_factory.page.server import make_server
 from engineering_factory.paths import FactoryPaths
+from engineering_factory.schedule import ScheduleError, install, remove
 from engineering_factory.sources import SourceError, load_sources
 from engineering_factory.tick import TickOutcome, run_tick
 from engineering_factory.types import AgentName, CheckResult
@@ -21,6 +24,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     onboard_parser = commands.add_parser("onboard", help="add an agent to this machine and self-test it")
     onboard_parser.add_argument("agent", choices=[name.value for name in AgentName])
     commands.add_parser("doctor", help="check this machine's setup")
+    schedule_parser = commands.add_parser(
+        "schedule", help="run the tick and the page server from this machine's scheduler"
+    )
+    schedule_commands = schedule_parser.add_subparsers(dest="schedule_command", required=True)
+    schedule_commands.add_parser("install", help="schedule the tick and keep the page server running")
+    schedule_commands.add_parser("remove", help="take the scheduled entries away")
     args = parser.parse_args(argv)
     match args.command:
         case "tick":
@@ -31,6 +40,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return onboard(AgentName(args.agent), FactoryPaths.from_env())
         case "doctor":
             return doctor()
+        case "schedule":
+            return schedule(args.schedule_command)
         case _:
             parser.error(f"unknown command {args.command!r}")
 
@@ -77,3 +88,37 @@ def doctor() -> int:
     for check in checks:
         print(check.line())
     return 0 if all(check.result is CheckResult.PASS for check in checks) else 1
+
+
+def schedule(subcommand: str) -> int:
+    match subcommand:
+        case "install":
+            return schedule_install()
+        case "remove":
+            return schedule_remove()
+        case _:
+            raise ValueError(f"unknown schedule command {subcommand!r}")
+
+
+def schedule_install() -> int:
+    found = shutil.which("engineering-factory")
+    if found is None:
+        print("engineering-factory is not on PATH; install it with: uv tool install .", file=sys.stderr)
+        return 1
+    try:
+        lines = install(Path(found).absolute(), FactoryPaths.from_env())
+    except ScheduleError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print("\n".join(lines))
+    return 0
+
+
+def schedule_remove() -> int:
+    try:
+        lines = remove()
+    except ScheduleError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print("\n".join(lines))
+    return 0
