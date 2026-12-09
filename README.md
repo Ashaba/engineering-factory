@@ -80,9 +80,12 @@ a file, to run a shell command, and to call a tool that is not in `read_tools`. 
 created, the command does not run, and the unlisted tool is refused.
 
 - A self-test is one real agent run. It costs a little, and the cost counts toward `monthly_usd` when it is known.
-- The result is kept with the agent version, the source's `read_tools` and `probe_tool`, and a hash of the agent's
-  settings and connector files. When any of these change, the tick runs the self-test again. Until it passes, the
-  source shows `agent_not_verified`.
+- The result is kept with the agent version, the model, the source's `read_tools` and `probe_tool`, the factory's
+  own run settings for the agent, and a hash of the agent's settings and connector files. When any of these change,
+  the tick runs the self-test again. Until it passes, the source shows `agent_not_verified`.
+- A failed self-test is not run again on every tick. The source shows `agent_not_verified` with the reason the test
+  failed until one of these inputs changes or you run `engineering-factory onboard <agent>`. Onboard always runs the
+  self-test.
 
 ### Find a connector's read tool names
 
@@ -158,8 +161,12 @@ This sets up two entries:
 
 On macOS these are two launchd agents, `engineering-factory.tick` and `engineering-factory.serve`. On Linux they are
 a crontab line marked `# engineering-factory tick` and a systemd user service,
-`engineering-factory-serve.service`. Logs go to `~/.config/engineering-factory/logs/`. Other systems are not
+`engineering-factory-serve.service`. Logs go to the `logs` folder in the factory's folder:
+`~/.config/engineering-factory/logs/`, or `$ENGINEERING_FACTORY_HOME/logs/` when that is set. Other systems are not
 supported.
+
+The entries get the `PATH` of the shell that ran `schedule install`, so a scheduled tick finds `gh`, `claude` and
+`devin` where your shell does. If you install one of them somewhere new, run `schedule install` again.
 
 `engineering-factory schedule remove` takes both away.
 
@@ -214,7 +221,8 @@ The reason is one of:
 - `auth_required`: the connector or `gh` needs you to sign in again.
 - `tool_denied`: a read tool the source needs was refused. Check `read_tools`.
 - `timeout`: the run took longer than `timeout_minutes`.
-- `other`: the agent's report was not valid. The detail says why.
+- `other`: the agent's run failed, for example with an exit code or at the turn limit, the agent's report was not
+  valid, or a code source could not load or raised an error. The detail says why.
 - `persona_missing`: a persona file is missing at `persona_path`.
 - `monthly_limit`: known spend reached `monthly_usd`.
 - `agent_not_verified`: the self-test has not passed. Run `engineering-factory onboard <agent>`.
@@ -245,8 +253,12 @@ every line passes.
   out unless you run `loginctl enable-linger`.
 - Devin's cost is unknown. Devin prints no cost, so the page shows "N runs cost unknown", never zero. The monthly
   cap counts known cost only and cannot see Devin runs. A Devin machine relies on Devin's own billing limits.
+- A Claude Code run that times out also has an unknown cost, because it is stopped before it prints one. The cap
+  cannot see that run either.
 - Devin is unproven. It was built from its docs and tested against a fake `devin` command. It is proven only when
   `onboard devin` and its self-test pass on a real Devin machine. Until then, do not rely on a source that uses it.
+  For now its self-test always fails with "could not tell whether the probe was refused", because how Devin marks a
+  refused call is not known yet. `docs/notes/devin-cli.md` says what to confirm.
 
 ## Add a source or an agent
 
