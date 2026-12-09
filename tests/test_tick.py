@@ -23,7 +23,7 @@ from engineering_factory.ledger import Ledger, SourceStatus
 from engineering_factory.paths import FactoryPaths
 from engineering_factory.report import Checked, Failed, Item, SourceReport
 from engineering_factory.selftest import SelfTestRecord, SelfTestStore, fingerprint
-from engineering_factory.sources import load_sources
+from engineering_factory.sources import SourceSpec, load_sources
 from engineering_factory.spend import SpendLedger
 from engineering_factory.store import StateError
 from engineering_factory.tick import (
@@ -422,6 +422,7 @@ def test_process_not_stopped_in_a_collect_stops_the_tick(tmp_path: Path) -> None
     assert "slack" in record.detail
     assert machine.code.calls == 0
     assert machine.ledger().status(SLACK) is None
+    assert machine.spend().month(NOW, CHICAGO).unknown_runs == 1
     assert load_tick(machine.paths.tick_file) == record
 
 
@@ -452,7 +453,9 @@ def test_process_not_stopped_in_a_selftest_stops_the_tick_and_keeps_earlier_spen
     assert "slack" in record.detail
     assert machine.ledger().status(GITHUB) is not None
     assert machine.selftests().get(AgentName.CLAUDE_CODE, SLACK) is None
-    assert machine.spend().month(NOW, CHICAGO).known_usd == 1.0
+    month = machine.spend().month(NOW, CHICAGO)
+    assert month.known_usd == 1.0
+    assert month.unknown_runs == 1
 
 
 def test_no_due_sources_is_ok(tmp_path: Path) -> None:
@@ -511,6 +514,40 @@ def test_unexpected_exception_is_recorded_then_raised(machine: Machine) -> None:
     assert record is not None
     assert record.outcome is TickOutcome.FAILED
     assert record.detail == "RuntimeError: adapter exploded"
+
+
+def test_unexpected_exception_keeps_the_spend_and_ledger_of_earlier_sources(tmp_path: Path) -> None:
+    machine = make_machine(tmp_path, order=("slack", "github"))
+    machine.verify_slack()
+
+    def broken(_spec: SourceSpec) -> FakeCodeSource:
+        raise RuntimeError("cannot load the code source")
+
+    with pytest.raises(RuntimeError, match="cannot load the code source"):
+        run_tick(machine.paths, clock_at(NOW), lambda _cfg: machine.agent, broken)
+
+    assert machine.spend().month(NOW, CHICAGO).known_usd == pytest.approx(0.12)
+    assert {item.key for item in machine.ledger().items()} == {"slack:C0000000000:1"}
+    record = load_tick(machine.paths.tick_file)
+    assert record is not None
+    assert record.outcome is TickOutcome.FAILED
+    assert record.detail == "RuntimeError: cannot load the code source"
+
+
+def test_a_failing_save_propagates_and_the_tick_is_still_recorded(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full_disk(_self: SpendLedger) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(SpendLedger, "save", full_disk)
+    with pytest.raises(OSError, match="disk full"):
+        machine.tick()
+
+    record = load_tick(machine.paths.tick_file)
+    assert record is not None
+    assert record.outcome is TickOutcome.FAILED
+    assert "disk full" in record.detail
 
 
 def test_lock_held_returns_none(machine: Machine) -> None:

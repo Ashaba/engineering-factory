@@ -34,7 +34,7 @@ from engineering_factory.store import (
     stored_time,
     write_json_atomic,
 )
-from engineering_factory.types import FailReason, SourceName
+from engineering_factory.types import FailReason, SourceName, Unknown
 
 TICK_INTERVAL = timedelta(minutes=15)
 INTERVAL_SLACK = timedelta(minutes=2)
@@ -169,31 +169,37 @@ class Tick:
         )
 
     def run(self, started_at: datetime) -> TickRecord:
+        try:
+            not_checked, stuck = self.collect_due_sources(started_at)
+            self.ledger.age_out(started_at, self.cfg.time_zone, self.cfg.working_window.days)
+            self.ledger.prune(started_at)
+        finally:
+            self.save_state()
+        remove_old_runs(self.paths.runs_dir, started_at)
+        return self.record(started_at, not_checked, stuck)
+
+    def collect_due_sources(self, started_at: datetime) -> tuple[list[SourceName], SourceName | None]:
         persona = persona_problem(self.cfg.persona_path)
         not_checked: list[SourceName] = []
-        stuck: SourceName | None = None
         for name, source in self.cfg.sources.items():
             if not is_due(self.ledger.status(name), source, self.cfg, started_at):
                 continue
             try:
                 report = self.collect(self.specs[name], source, persona, started_at)
             except ProcessNotStopped:
-                stuck = name
-                break
+                return not_checked, name
             self.ledger.apply(name, report, source.agent, started_at)
             match report:
                 case Checked():
                     pass
                 case Failed():
                     not_checked.append(name)
+        return not_checked, None
 
-        self.ledger.age_out(started_at, self.cfg.time_zone, self.cfg.working_window.days)
-        self.ledger.prune(started_at)
-        self.ledger.save()
+    def save_state(self) -> None:
         self.spend.save()
         self.selftests.save()
-        remove_old_runs(self.paths.runs_dir, started_at)
-        return self.record(started_at, not_checked, stuck)
+        self.ledger.save()
 
     def record(self, started_at: datetime, not_checked: list[SourceName], stuck: SourceName | None) -> TickRecord:
         finished_at = self.clock()
@@ -223,17 +229,27 @@ class Tick:
                     return failed
         except AgentUnavailable as error:
             return Failed(self.clock(), FailReason.TOOL_ERROR, one_line(str(error)))
-        report, cost = collect_agent_source(ctx, agent, agent_cfg, self.paths.runs_dir, self.clock)
+        with self.unknown_cost_if_not_stopped():
+            report, cost = collect_agent_source(ctx, agent, agent_cfg, self.paths.runs_dir, self.clock)
         self.spend.record(cost, self.clock())
         return report
 
     def reverify(self, ctx: CollectContext, agent: Agent, agent_cfg: AgentConfig, now: datetime) -> Failed | None:
-        record, cost = run_selftest(agent, agent_cfg, ctx.source, self.paths.runs_dir, now)
+        with self.unknown_cost_if_not_stopped():
+            record, cost = run_selftest(agent, agent_cfg, ctx.source, self.paths.runs_dir, now)
         self.spend.record(cost, self.clock())
         self.selftests.put(record)
         if not record.passed:
             return Failed(self.clock(), FailReason.AGENT_NOT_VERIFIED, one_line(record.detail))
         return self.monthly_limit_reached(now)
+
+    @contextmanager
+    def unknown_cost_if_not_stopped(self) -> Generator[None]:
+        try:
+            yield
+        except ProcessNotStopped:
+            self.spend.record(Unknown(), self.clock())
+            raise
 
     def monthly_limit_reached(self, now: datetime) -> Failed | None:
         known_usd = self.spend.month(now, self.cfg.time_zone).known_usd
