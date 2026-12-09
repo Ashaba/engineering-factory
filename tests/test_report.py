@@ -15,6 +15,7 @@ from engineering_factory.report import (
     parse_report,
     validate_items,
 )
+from engineering_factory.secrets import credential_kind
 from engineering_factory.types import FailReason, ItemKind, ReportedState
 
 T = datetime(2026, 12, 8, 15, 4, tzinfo=UTC)
@@ -345,3 +346,69 @@ def test_one_line_replaces_em_dashes() -> None:
 
 def test_one_line_truncates() -> None:
     assert one_line("abcdef", limit=3) == "abc"
+
+
+def test_deeply_nested_json_rejects() -> None:
+    reject("[" * 100000, "not a JSON object")
+
+
+def test_huge_integer_rejects() -> None:
+    reject('{"schema": ' + "9" * 5000 + "}", "not a JSON object")
+
+
+def hostile_text() -> str:
+    return "ghp_" + "a" * 36 + "\u202e\u2014" + "z" * 500
+
+
+def assert_safe_to_show(message: str) -> None:
+    assert credential_kind(message) is None
+    assert "\u202e" not in message
+    assert "\u2014" not in message
+    assert len(message) <= 200
+
+
+def message_for(text: str) -> str:
+    with pytest.raises(InvalidReport) as error:
+        parse_report(text, RULES, NOW)
+    return str(error.value)
+
+
+def test_hostile_unexpected_key_message_is_safe() -> None:
+    assert_safe_to_show(message_for(with_item(**{hostile_text(): "x"})))
+
+
+def test_hostile_duplicate_key_message_is_safe() -> None:
+    key = json.dumps(hostile_text())
+    assert_safe_to_show(message_for("{" + f"{key}: 1, {key}: 2" + "}"))
+
+
+def test_hostile_item_kind_message_is_safe() -> None:
+    assert_safe_to_show(message_for(with_item(item_kind=hostile_text())))
+
+
+def test_hostile_host_message_is_safe() -> None:
+    host = "xoxb-" + "1" * 30 + ".evil.io"
+    assert_safe_to_show(message_for(with_item(link="https:" + f"//{host}/a")))
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        'https://slack.com/a"><script>alert(1)</script>',
+        "https://slack.com/a`b",
+        "https://slack.com/a{b}",
+        "https://slack.com/\u00e9",
+        "https://slack.com:99999/a",
+        "https://slack.com:port/a",
+        "https://.slack.com/a",
+        "https://..slack.com/a",
+        "https:" + "//slack.com./a",
+        "https://",
+    ],
+)
+def test_malformed_link_rejects(link: str) -> None:
+    reject(with_item(link=link), "link")
+
+
+def test_bare_host_link_passes() -> None:
+    assert accepted(with_item(link="https://slack.com"))

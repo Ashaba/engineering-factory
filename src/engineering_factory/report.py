@@ -22,6 +22,8 @@ EARLIEST = datetime(2000, 1, 1, tzinfo=UTC)
 UNPRINTABLE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
 EM_DASH = "—"
 HOSTNAME = re.compile(r"[a-z0-9.-]+")
+URL_CHARACTERS = re.compile(r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+")
+SHOWN_LIMIT = 40
 PLACE_FORBIDDEN = ("://", "www.", "@")
 
 COMMON_KEYS = frozenset({"schema", "status", "checked_at"})
@@ -75,6 +77,13 @@ def is_printable(text: str) -> bool:
     return all(unicodedata.category(char) not in UNPRINTABLE_CATEGORIES for char in text)
 
 
+def shown(agent_text: str) -> str:
+    """Make text from an agent safe to repeat in a message the page shows."""
+    if (kind := credential_kind(agent_text)) is not None:
+        return f"<{kind}>"
+    return one_line(agent_text, SHOWN_LIMIT)
+
+
 def one_line(text: str, limit: int = 200) -> str:
     collapsed = " ".join(text.split())
     printable = "".join(char for char in collapsed if is_printable(char))
@@ -112,7 +121,7 @@ def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise InvalidReport(f"duplicate key '{key}'")
+            raise InvalidReport(f"duplicate key '{shown(key)}'")
         result[key] = value
     return result
 
@@ -120,8 +129,8 @@ def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def parse_object(text: str) -> dict[str, Any]:
     try:
         parsed: Any = json.loads(text, object_pairs_hook=reject_duplicate_keys)
-    except json.JSONDecodeError as error:
-        raise InvalidReport(f"the report is not a JSON object: {error.msg}") from error
+    except (ValueError, RecursionError) as error:
+        raise InvalidReport("the report is not a JSON object") from error
     if not isinstance(parsed, dict):
         raise InvalidReport("the report is not a JSON object")
     return cast(dict[str, Any], parsed)
@@ -129,7 +138,7 @@ def parse_object(text: str) -> dict[str, Any]:
 
 def require_keys(body: dict[str, Any], expected: frozenset[str], where: str) -> None:
     for key in sorted(body.keys() - expected):
-        raise InvalidReport(f"{where}: unexpected key '{key}'")
+        raise InvalidReport(f"{where}: unexpected key '{shown(key)}'")
     for key in sorted(expected - body.keys()):
         raise InvalidReport(f"{where}: missing key '{key}'")
 
@@ -219,7 +228,7 @@ def parse_state(value: Any, field: str) -> ReportedState:
 def validate_item(item: Item, rules: ReportRules, returned_at: datetime, where: str) -> None:
     if item.item_kind not in rules.kinds:
         allowed = ", ".join(sorted(rules.kinds))
-        raise InvalidReport(f"{where}.item_kind '{item.item_kind}' is not one of: {allowed}")
+        raise InvalidReport(f"{where}.item_kind '{shown(item.item_kind)}' is not one of: {allowed}")
     check_text(item.key, f"{where}.key", MAX_KEY)
     if not item.key.startswith(rules.key_prefix) or item.key == rules.key_prefix:
         raise InvalidReport(f"{where}.key must start with '{rules.key_prefix}' and name an item after it")
@@ -246,21 +255,25 @@ def check_text(text: str, field: str, limit: int) -> None:
 
 def check_link(link: str, link_hosts: tuple[str, ...], field: str) -> None:
     check_text(link, field, MAX_LINK)
-    if any(char.isspace() for char in link):
-        raise InvalidReport(f"{field} must not hold whitespace")
+    if not URL_CHARACTERS.fullmatch(link):
+        raise InvalidReport(f"{field} must hold only URL characters")
     try:
         parts = urlsplit(link)
     except ValueError as error:
         raise InvalidReport(f"{field} is not a valid URL") from error
     if parts.scheme != "https":
         raise InvalidReport(f"{field} must start with https://")
+    try:
+        _ = parts.port
+    except ValueError as error:
+        raise InvalidReport(f"{field} has an invalid port") from error
     host = parts.hostname
     if parts.username is not None or parts.password is not None:
         raise InvalidReport(f"{field} must not hold a user name or password")
-    if host is None or not HOSTNAME.fullmatch(host):
+    if host is None or not HOSTNAME.fullmatch(host) or "" in host.split("."):
         raise InvalidReport(f"{field} has no valid host")
     if not any(host == allowed or host.endswith("." + allowed) for allowed in link_hosts):
-        raise InvalidReport(f"{field} host '{host}' is not one of: {', '.join(link_hosts)}")
+        raise InvalidReport(f"{field} host '{shown(host)}' is not one of: {', '.join(link_hosts)}")
 
 
 def check_time(value: datetime, field: str, returned_at: datetime) -> None:
