@@ -22,9 +22,12 @@ from engineering_factory.schedule import (
     install,
     remove,
 )
+from engineering_factory.tick import TICK_INTERVAL
 from engineering_factory.types import CheckResult
 
 EXE = Path("/opt/tools/bin/engineering-factory")
+SEARCH_PATH = "/opt/tools/bin:/opt/my tools/bin:/usr/bin:/bin"
+TICK_MINUTES = TICK_INTERVAL // timedelta(minutes=1)
 UNIT = "engineering-factory-serve.service"
 OTHER_CRON_LINES = ["MAILTO=me", "0 * * * * /usr/bin/true"]
 UID = os.getuid()
@@ -63,6 +66,11 @@ class FakeSystem:
         return self.crontab.splitlines()
 
 
+@pytest.fixture(autouse=True)
+def search_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", SEARCH_PATH)
+
+
 @pytest.fixture
 def system(tmp_home: Path) -> FakeSystem:
     return FakeSystem()
@@ -96,8 +104,8 @@ def test_macos_writes_two_plists(tmp_home: Path, paths: FactoryPaths, system: Fa
     assert tick == {
         "Label": TICK_LABEL,
         "ProgramArguments": [str(EXE), "tick"],
-        "StartInterval": 900,
-        "EnvironmentVariables": {"ENGINEERING_FACTORY_HOME": str(paths.home)},
+        "StartInterval": TICK_INTERVAL // timedelta(seconds=1),
+        "EnvironmentVariables": {"ENGINEERING_FACTORY_HOME": str(paths.home), "PATH": SEARCH_PATH},
         "StandardOutPath": str(paths.home / "logs" / f"{TICK_LABEL}.log"),
         "StandardErrorPath": str(paths.home / "logs" / f"{TICK_LABEL}.log"),
     }
@@ -113,7 +121,7 @@ def test_macos_server_keepalive(tmp_home: Path, paths: FactoryPaths, system: Fak
         "ProgramArguments": [str(EXE), "serve"],
         "KeepAlive": True,
         "RunAtLoad": True,
-        "EnvironmentVariables": {"ENGINEERING_FACTORY_HOME": str(paths.home)},
+        "EnvironmentVariables": {"ENGINEERING_FACTORY_HOME": str(paths.home), "PATH": SEARCH_PATH},
         "StandardOutPath": str(paths.home / "logs" / f"{SERVE_LABEL}.log"),
         "StandardErrorPath": str(paths.home / "logs" / f"{SERVE_LABEL}.log"),
     }
@@ -189,23 +197,25 @@ def test_linux_crontab_keeps_other_lines(paths: FactoryPaths, system: FakeSystem
 
     assert system.cron_lines()[:2] == OTHER_CRON_LINES
     assert system.cron_lines()[2:] == [
-        f"*/15 * * * * ENGINEERING_FACTORY_HOME={shlex.quote(str(paths.home))} {EXE} tick {CRON_MARKER}"
+        f"*/{TICK_MINUTES} * * * * ENGINEERING_FACTORY_HOME={shlex.quote(str(paths.home))} "
+        f"PATH={shlex.quote(SEARCH_PATH)} {EXE} tick {CRON_MARKER}"
     ]
 
 
-def test_linux_crontab_line_quotes_the_home_and_the_executable(paths: FactoryPaths, system: FakeSystem) -> None:
+def test_linux_crontab_line_quotes_every_value(paths: FactoryPaths, system: FakeSystem) -> None:
     spaced = Path("/opt/my tools/engineering-factory")
 
     install(spaced, paths, "linux", system)
 
     [line] = marker_lines(system)
     assert shlex.split(line) == [
-        "*/15",
+        f"*/{TICK_MINUTES}",
         "*",
         "*",
         "*",
         "*",
         f"ENGINEERING_FACTORY_HOME={paths.home}",
+        f"PATH={SEARCH_PATH}",
         str(spaced),
         "tick",
         "#",
@@ -262,6 +272,7 @@ def test_linux_systemd_unit(tmp_home: Path, paths: FactoryPaths, system: FakeSys
         "",
         "[Service]",
         f"Environment={shlex.quote(f'ENGINEERING_FACTORY_HOME={paths.home}')}",
+        f"Environment={shlex.quote(f'PATH={SEARCH_PATH}')}",
         f"ExecStart={EXE} serve",
         "Restart=always",
         f"StandardOutput=append:{log}",

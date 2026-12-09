@@ -17,6 +17,7 @@ from engineering_factory.agents.base import (
     run_contained,
 )
 from engineering_factory.paths import PRIVATE_FOLDER_MODE, FactoryPaths
+from engineering_factory.tick import TICK_INTERVAL
 from engineering_factory.types import CheckResult
 
 TICK_LABEL = "engineering-factory.tick"
@@ -24,7 +25,7 @@ SERVE_LABEL = "engineering-factory.serve"
 CRON_MARKER = "# engineering-factory tick"
 SYSTEMD_UNIT = "engineering-factory-serve.service"
 UNSUPPORTED = "scheduling is supported on macOS and Linux"
-TICK_SECONDS = 900
+TICK_MINUTES = TICK_INTERVAL // timedelta(minutes=1)
 COMMAND_TIMEOUT = timedelta(seconds=30)
 NO_CRONTAB = "no crontab for"
 LAUNCHCTL_SERVICE_NOT_FOUND = 113
@@ -64,7 +65,7 @@ class LaunchAgent:
         return {
             "Label": self.label,
             "ProgramArguments": [str(executable), self.subcommand],
-            "EnvironmentVariables": {"ENGINEERING_FACTORY_HOME": str(paths.home)},
+            "EnvironmentVariables": scheduled_environment(paths),
             "StandardOutPath": log,
             "StandardErrorPath": log,
             **self.settings,
@@ -78,9 +79,14 @@ class LaunchAgent:
 
 
 LAUNCH_AGENTS = (
-    LaunchAgent(TICK_LABEL, "tick", {"StartInterval": TICK_SECONDS}),
+    LaunchAgent(TICK_LABEL, "tick", {"StartInterval": TICK_INTERVAL // timedelta(seconds=1)}),
     LaunchAgent(SERVE_LABEL, "serve", {"KeepAlive": True, "RunAtLoad": True}),
 )
+
+
+def scheduled_environment(paths: FactoryPaths) -> dict[str, str]:
+    # launchd, cron and systemd start with a short PATH that misses where gh and the agents are usually installed.
+    return {"ENGINEERING_FACTORY_HOME": str(paths.home), "PATH": os.environ.get("PATH", os.defpath)}
 
 
 def gui_domain() -> str:
@@ -163,12 +169,10 @@ def launch_agent_loaded(agent: LaunchAgent, run: RunFunction) -> Finding:
 
 
 def install_cron_line(executable: Path, paths: FactoryPaths, run: RunFunction) -> str:
-    line = (
-        f"*/{TICK_SECONDS // 60} * * * * ENGINEERING_FACTORY_HOME={shlex.quote(str(paths.home))} "
-        f"{shlex.quote(str(executable))} tick {CRON_MARKER}"
-    )
+    environment = " ".join(f"{name}={shlex.quote(value)}" for name, value in scheduled_environment(paths).items())
+    line = f"*/{TICK_MINUTES} * * * * {environment} {shlex.quote(str(executable))} tick {CRON_MARKER}"
     write_crontab(run, [*lines_without_tick(read_crontab(run).splitlines()), line])
-    return "added the tick to the crontab, every 15 minutes"
+    return f"added the tick to the crontab, every {TICK_MINUTES} minutes"
 
 
 def remove_cron_line(run: RunFunction) -> str:
@@ -216,12 +220,15 @@ def install_systemd_unit(executable: Path, paths: FactoryPaths, run: RunFunction
     log = log_file(paths, "engineering-factory.serve")
     unit = unit_path()
     unit.parent.mkdir(parents=True, exist_ok=True)
+    environment = "".join(
+        f"Environment={shlex.quote(f'{name}={value}')}\n" for name, value in scheduled_environment(paths).items()
+    )
     unit.write_text(
         "[Unit]\n"
         "Description=engineering-factory status page\n"
         "\n"
         "[Service]\n"
-        f"Environment={shlex.quote(f'ENGINEERING_FACTORY_HOME={paths.home}')}\n"
+        f"{environment}"
         f"ExecStart={shlex.quote(str(executable))} serve\n"
         "Restart=always\n"
         f"StandardOutput=append:{log}\n"
