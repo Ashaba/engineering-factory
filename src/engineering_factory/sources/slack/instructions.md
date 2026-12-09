@@ -19,15 +19,15 @@ Use only the Slack tools you have. You need to search messages, read a thread, a
   owner something.
 - `slack_mention`: a thread that mentions the owner, where the owner has not replied or reacted since the mention.
 - If a thread is found both ways, report one item. Use `slack_ask` when it qualifies as both.
-- Report one item per thread, not one per message.
-- Most direct messages are not threaded. Treat the conversation as one thread.
+- Report one item per thread. Most direct messages are not threaded, so report one item per conversation for those.
 
 ## Fields
 
 - `key` is `slack:<channel id>:<thread ts>`. Use the channel id and the timestamp exactly as the tools return them.
 - For a threaded item, the timestamp is the thread's own timestamp.
-- For a message outside a thread, the timestamp is that of the earliest message from the other person that the owner
-  has not answered. The key then stays the same as the conversation grows.
+- A message from the other person is answered when the owner wrote later in the same conversation or reacted to it.
+- For a message outside a thread, the timestamp is that of the earliest message from the other person that is not
+  answered. The key then stays the same as the conversation grows.
 - `link` is the permalink the tool returned for the thread or message. Never build a link by hand. If no tool
   returned one, use `null`.
 - `place` is `DM` for a direct message or group direct message. For a channel it is `#` followed by the channel
@@ -41,9 +41,11 @@ Use only the Slack tools you have. You need to search messages, read a thread, a
 
 Report each rechecked entry with the same `key` and `item_kind` as in `recheck`. Reuse the entry's `link` when no
 tool returns a fresh permalink.
-- For a threaded entry, read its thread, using the channel id and thread timestamp in its `key`.
-- For an entry outside a thread, search the same conversation for a message from the owner after the timestamp in
-  its `key`, and read the reactions on that message.
-- The entry is `resolved` when the owner wrote after the last message from the other person, or reacted to it.
+- For a threaded entry, read its thread, using the channel id and thread timestamp in its `key`. It is `resolved`
+  when the owner wrote after the last message from the other person, or reacted to it.
+- For an entry outside a thread, search the same conversation for messages after the timestamp in its `key`. Find
+  the newest message from the other person. The entry is `resolved` when the owner's newest message in that
+  conversation is after it, or when the owner reacted to it. Read the reactions on the other person's newest
+  message, whether or not the search found any message from the owner.
 - If it still waits on the owner, report it as `waiting`.
 - If the thread or message cannot be found, leave it out.
