@@ -75,3 +75,14 @@ def test_bad_stored_record_raises(tmp_path: Path, stored: Any) -> None:
     (tmp_path / "spend.json").write_text(json.dumps(stored))
     with pytest.raises(StateError):
         SpendLedger.load(tmp_path / "spend.json")
+
+
+def test_limit_reached_names_the_spend_once_known_spend_hits_the_limit(tmp_path: Path) -> None:
+    spend = SpendLedger.load(tmp_path / "spend.json")
+    spend.record(Known(299.99), DEC_1)
+    spend.record(Unknown(), DEC_1)
+    spend.record(Known(50.0), NOV_30)
+    assert spend.limit_reached(DEC_3, CHI, 300.0) is None
+
+    spend.record(Known(0.01), DEC_2)
+    assert spend.limit_reached(DEC_3, CHI, 300.0) == "spent $300.00 of $300.00 this month"

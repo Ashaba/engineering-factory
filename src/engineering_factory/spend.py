@@ -51,6 +51,12 @@ class SpendLedger:
                     unknown_runs += 1
         return MonthSpend(known_usd, unknown_runs)
 
+    def limit_reached(self, at: datetime, tz: ZoneInfo, monthly_usd: float) -> str | None:
+        known_usd = self.month(at, tz).known_usd
+        if known_usd < monthly_usd:
+            return None
+        return f"spent ${known_usd:.2f} of ${monthly_usd:.2f} this month"
+
     def save(self) -> None:
         runs = [{"at": entry.at.astimezone(UTC).isoformat(), "usd": cost_usd(entry.cost)} for entry in self._entries]
         write_json_atomic(self._path, {"runs": runs})

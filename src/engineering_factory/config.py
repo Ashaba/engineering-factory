@@ -119,10 +119,18 @@ def _agents(value: object) -> dict[AgentName, AgentConfig]:
         agents[name] = AgentConfig(
             name=name,
             model=_text(f"{path}.model", _required(path, table, "model")),
-            max_turns=_positive_int(f"{path}.max_turns", _required(path, table, "max_turns")),
+            max_turns=_max_turns(name, f"{path}.max_turns", _required(path, table, "max_turns")),
             timeout_minutes=_positive_int(f"{path}.timeout_minutes", _required(path, table, "timeout_minutes")),
         )
     return agents
+
+
+def _max_turns(name: AgentName, path: str, value: object) -> int:
+    match name:
+        case AgentName.CLAUDE_CODE:
+            return _positive_int(path, value)
+        case AgentName.DEVIN:
+            return _non_negative_int(path, value)
 
 
 def _sources(
@@ -302,6 +310,13 @@ def _integer(path: str, value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ConfigError(f"{path}: must be an integer")
     return value
+
+
+def _non_negative_int(path: str, value: object) -> int:
+    number = _integer(path, value)
+    if number < 0:
+        raise ConfigError(f"{path}: must be a non-negative integer")
+    return number
 
 
 def _positive_int(path: str, value: object) -> int:

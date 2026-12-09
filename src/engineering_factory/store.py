@@ -12,10 +12,14 @@ class StateError(Exception):
 
 
 def write_json_atomic(path: Path, data: object) -> None:
+    write_text_atomic(path, json.dumps(data, indent=2))
+
+
+def write_text_atomic(path: Path, text: str) -> None:
     with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as temp:
         temp_path = Path(temp.name)
         try:
-            json.dump(data, temp, indent=2)
+            temp.write(text)
             temp.flush()
             os.fsync(temp.fileno())
             os.replace(temp_path, path)

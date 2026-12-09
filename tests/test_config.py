@@ -367,3 +367,28 @@ def test_persona_present(tmp_path: Path):
     (tmp_path / "persona/beliefs.md").write_text("x")
     (tmp_path / "persona/voice.md").write_text("x")
     assert persona_problem(tmp_path) is None
+
+
+DEVIN_TABLE = "\n[agents.devin]\nmodel = 'sonnet'\nmax_turns = {turns}\ntimeout_minutes = 15\n"
+
+
+def test_devin_accepts_zero_max_turns_because_it_has_no_turn_limit(tmp_path: Path):
+    cfg = load(tmp_path, EXAMPLE + DEVIN_TABLE.format(turns=0))
+    assert cfg.agents[AgentName.DEVIN].max_turns == 0
+    assert cfg.agents[AgentName.CLAUDE_CODE].max_turns == 40
+
+
+def test_devin_rejects_negative_max_turns(tmp_path: Path):
+    config_error(
+        tmp_path, EXAMPLE + DEVIN_TABLE.format(turns=-1), "agents.devin.max_turns: must be a non-negative integer"
+    )
+
+
+@pytest.mark.parametrize("turns", ["true", "1.5", "'0'"])
+def test_devin_rejects_a_max_turns_that_is_not_an_integer(tmp_path: Path, turns: str):
+    config_error(tmp_path, EXAMPLE + DEVIN_TABLE.format(turns=turns), "agents.devin.max_turns: must be an integer")
+
+
+def test_claude_code_still_rejects_zero_max_turns(tmp_path: Path):
+    text = EXAMPLE.replace("max_turns = 40", "max_turns = 0")
+    config_error(tmp_path, text, "agents.claude-code.max_turns: must be a positive integer")

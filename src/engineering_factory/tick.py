@@ -229,13 +229,13 @@ class Tick:
                     return failed
         except AgentUnavailable as error:
             return Failed(self.clock(), FailReason.TOOL_ERROR, one_line(str(error)))
-        with self.unknown_cost_if_not_stopped():
+        with unknown_cost_if_not_stopped(self.spend, self.clock):
             report, cost = collect_agent_source(ctx, agent, agent_cfg, self.paths.runs_dir, self.clock)
         self.spend.record(cost, self.clock())
         return report
 
     def reverify(self, ctx: CollectContext, agent: Agent, agent_cfg: AgentConfig, now: datetime) -> Failed | None:
-        with self.unknown_cost_if_not_stopped():
+        with unknown_cost_if_not_stopped(self.spend, self.clock):
             record, cost = run_selftest(agent, agent_cfg, ctx.source, self.paths.runs_dir, now)
         self.spend.record(cost, self.clock())
         self.selftests.put(record)
@@ -243,20 +243,18 @@ class Tick:
             return Failed(self.clock(), FailReason.AGENT_NOT_VERIFIED, one_line(record.detail))
         return self.monthly_limit_reached(now)
 
-    @contextmanager
-    def unknown_cost_if_not_stopped(self) -> Generator[None]:
-        try:
-            yield
-        except ProcessNotStopped:
-            self.spend.record(Unknown(), self.clock())
-            raise
-
     def monthly_limit_reached(self, now: datetime) -> Failed | None:
-        known_usd = self.spend.month(now, self.cfg.time_zone).known_usd
-        if known_usd < self.cfg.monthly_usd:
-            return None
-        detail = f"spent ${known_usd:.2f} of ${self.cfg.monthly_usd:.2f} this month"
-        return Failed(self.clock(), FailReason.MONTHLY_LIMIT, detail)
+        detail = self.spend.limit_reached(now, self.cfg.time_zone, self.cfg.monthly_usd)
+        return None if detail is None else Failed(self.clock(), FailReason.MONTHLY_LIMIT, detail)
+
+
+@contextmanager
+def unknown_cost_if_not_stopped(spend: SpendLedger, clock: Callable[[], datetime]) -> Generator[None]:
+    try:
+        yield
+    except ProcessNotStopped:
+        spend.record(Unknown(), clock())
+        raise
 
 
 def remove_old_runs(runs_dir: Path, now: datetime) -> None:
