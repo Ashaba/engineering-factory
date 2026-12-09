@@ -1,0 +1,347 @@
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from engineering_factory.report import (
+    EARLIEST,
+    Checked,
+    Failed,
+    InvalidReport,
+    Item,
+    ReportRules,
+    one_line,
+    parse_report,
+    validate_items,
+)
+from engineering_factory.types import FailReason, ItemKind, ReportedState
+
+T = datetime(2026, 12, 8, 15, 4, tzinfo=UTC)
+NOW = datetime(2026, 12, 8, 15, 10, tzinfo=UTC)
+RULES = ReportRules("slack:", frozenset({ItemKind("slack_ask"), ItemKind("slack_mention")}), ("slack.com",))
+
+
+def good_item() -> dict[str, Any]:
+    return {
+        "key": "slack:C0000000000:1733670000.000100",
+        "item_kind": "slack_ask",
+        "link": "https://example.slack.com/archives/C0000000000/p1733670000000100",
+        "place": "DM",
+        "waiting_since": "2026-12-08T14:00:00+00:00",
+        "last_activity_at": "2026-12-08T14:00:00+00:00",
+        "state": "waiting",
+        "needed_action": "Answer the question about the deploy window",
+    }
+
+
+def good() -> dict[str, Any]:
+    return {"schema": 1, "status": "checked", "checked_at": T.isoformat(), "items": [good_item()]}
+
+
+def failed(reason: str) -> dict[str, Any]:
+    return {
+        "schema": 1,
+        "status": "failed",
+        "checked_at": T.isoformat(),
+        "reason": reason,
+        "failure_detail": "sign-in needed",
+    }
+
+
+def with_item(**changes: Any) -> str:
+    return json.dumps({**good(), "items": [{**good_item(), **changes}]})
+
+
+def without_item(key: str) -> str:
+    item = good_item()
+    del item[key]
+    return json.dumps({**good(), "items": [item]})
+
+
+def many_items(count: int) -> str:
+    return json.dumps({**good(), "items": [good_item()] * count})
+
+
+def reject(text: str, fragment: str) -> None:
+    with pytest.raises(InvalidReport) as error:
+        parse_report(text, RULES, NOW)
+    assert fragment in str(error.value)
+
+
+def accepted(text: str) -> bool:
+    return isinstance(parse_report(text, RULES, NOW), Checked)
+
+
+def test_good_report_parses() -> None:
+    report = parse_report(json.dumps(good()), RULES, NOW)
+    assert isinstance(report, Checked)
+    assert report.checked_at == T
+    assert report.items == (
+        Item(
+            key="slack:C0000000000:1733670000.000100",
+            item_kind=ItemKind("slack_ask"),
+            link="https://example.slack.com/archives/C0000000000/p1733670000000100",
+            place="DM",
+            waiting_since=datetime(2026, 12, 8, 14, tzinfo=UTC),
+            last_activity_at=datetime(2026, 12, 8, 14, tzinfo=UTC),
+            state=ReportedState.WAITING,
+            needed_action="Answer the question about the deploy window",
+        ),
+    )
+
+
+def test_one_surrounding_fence_is_removed() -> None:
+    assert accepted("```json\n" + json.dumps(good()) + "\n```")
+
+
+def test_bare_fence_is_removed() -> None:
+    assert accepted("  ```\n" + json.dumps(good()) + "\n```  \n")
+
+
+def test_two_fences_reject() -> None:
+    reject("```json\n```json\n" + json.dumps(good()) + "\n```\n```", "not a JSON object")
+
+
+def test_text_around_json_rejects() -> None:
+    reject("Here it is:\n" + json.dumps(good()), "not a JSON object")
+
+
+def test_non_object_rejects() -> None:
+    reject("[]", "not a JSON object")
+
+
+def test_duplicate_key_rejects() -> None:
+    reject('{"schema": 1, "schema": 1}', "duplicate key")
+
+
+def test_extra_key_rejects() -> None:
+    reject(with_item(extra="x"), "unexpected key")
+
+
+def test_missing_key_rejects() -> None:
+    reject(without_item("place"), "missing key 'place'")
+
+
+def test_unknown_status_rejects() -> None:
+    reject(json.dumps({**good(), "status": "done"}), "status")
+
+
+def test_unknown_kind_rejects() -> None:
+    reject(with_item(item_kind="jira_mention"), "item_kind")
+
+
+def test_wrong_prefix_rejects() -> None:
+    reject(with_item(key="github:x"), "key")
+
+
+def test_bare_prefix_key_rejects() -> None:
+    reject(with_item(key="slack:"), "key")
+
+
+def test_long_key_rejects() -> None:
+    reject(with_item(key="slack:" + "k" * 300), "key")
+
+
+def test_non_string_field_rejects() -> None:
+    reject(with_item(place=5), "place must be a string")
+
+
+def test_resolved_state_passes() -> None:
+    assert accepted(with_item(state="resolved"))
+
+
+def test_unknown_state_rejects() -> None:
+    reject(with_item(state="open"), "state")
+
+
+def test_http_link_rejects() -> None:
+    reject(with_item(link="http://x.slack.com/a"), "link")
+
+
+def test_javascript_link_rejects() -> None:
+    reject(with_item(link="javascript:alert(1)"), "link")
+
+
+def test_link_host_suffix_passes() -> None:
+    assert accepted(with_item(link="https://team.slack.com/archives/C0/p1"))
+
+
+def test_link_host_equal_passes() -> None:
+    assert accepted(with_item(link="https://slack.com/archives/C0/p1"))
+
+
+def test_lookalike_host_rejects() -> None:
+    reject(with_item(link="https:" + "//slack.com.evil.io/a"), "link")
+
+
+def test_suffix_without_dot_rejects() -> None:
+    reject(with_item(link="https:" + "//notslack.com/a"), "link")
+
+
+def test_user_info_link_rejects() -> None:
+    reject(with_item(link="https:" + "//slack.com@evil.io/a"), "link")
+
+
+def test_backslash_host_rejects() -> None:
+    reject(with_item(link="https:" + "//evil.io\\.slack.com/a"), "link")
+
+
+def test_link_with_space_rejects() -> None:
+    reject(with_item(link="https://team.slack.com/a b"), "link")
+
+
+def test_long_link_rejects() -> None:
+    reject(with_item(link="https://team.slack.com/" + "a" * 2000), "link")
+
+
+def test_null_link_passes() -> None:
+    assert accepted(with_item(link=None))
+
+
+def test_place_with_at_rejects() -> None:
+    reject(with_item(place="DM with @ana"), "place")
+
+
+def test_place_with_url_rejects() -> None:
+    reject(with_item(place="see www.x"), "place")
+
+
+def test_place_with_scheme_rejects() -> None:
+    reject(with_item(place="see x" + "://y"), "place")
+
+
+def test_long_place_rejects() -> None:
+    reject(with_item(place="p" * 81), "place")
+
+
+def test_bidi_control_rejects() -> None:
+    reject(with_item(needed_action="Reply ‮ now"), "needed_action")
+
+
+def test_newline_rejects() -> None:
+    reject(with_item(needed_action="Reply\nnow"), "needed_action")
+
+
+def test_em_dash_rejects() -> None:
+    reject(with_item(needed_action="Reply — now"), "needed_action")
+
+
+def test_long_needed_action_rejects() -> None:
+    reject(with_item(needed_action="a" * 201), "needed_action")
+
+
+def test_credential_rejects() -> None:
+    reject(with_item(needed_action="use ghp_" + "a" * 36), "credential")
+
+
+def test_credential_message_does_not_repeat_the_secret() -> None:
+    secret = "ghp_" + "a" * 36
+    with pytest.raises(InvalidReport) as error:
+        parse_report(with_item(needed_action=secret), RULES, NOW)
+    assert secret not in str(error.value)
+
+
+def test_naive_time_rejects() -> None:
+    reject(with_item(waiting_since="2026-12-08T14:00:00"), "time zone")
+
+
+def test_unparsable_time_rejects() -> None:
+    reject(with_item(waiting_since="yesterday"), "waiting_since")
+
+
+def test_future_time_rejects() -> None:
+    reject(with_item(last_activity_at=(NOW + timedelta(minutes=6)).isoformat()), "after the run")
+
+
+def test_time_inside_tolerance_passes() -> None:
+    assert accepted(with_item(last_activity_at=(NOW + timedelta(minutes=5)).isoformat()))
+
+
+def test_ancient_time_rejects() -> None:
+    reject(with_item(waiting_since=(EARLIEST - timedelta(seconds=1)).isoformat()), "waiting_since")
+
+
+def test_future_checked_at_rejects() -> None:
+    reject(json.dumps({**good(), "checked_at": (NOW + timedelta(hours=1)).isoformat()}), "checked_at")
+
+
+def test_too_many_items_rejects() -> None:
+    reject(many_items(201), "at most 200")
+
+
+def test_max_items_passes() -> None:
+    assert accepted(many_items(200))
+
+
+def test_items_not_a_list_rejects() -> None:
+    reject(json.dumps({**good(), "items": {}}), "items")
+
+
+def test_no_items_passes() -> None:
+    assert accepted(json.dumps({**good(), "items": []}))
+
+
+def test_failed_report_parses() -> None:
+    report = parse_report(json.dumps(failed("auth_required")), RULES, NOW)
+    assert report == Failed(T, FailReason.AUTH_REQUIRED, "sign-in needed")
+
+
+def test_factory_only_reason_rejects() -> None:
+    reject(json.dumps(failed("monthly_limit")), "reason")
+
+
+def test_unknown_reason_rejects() -> None:
+    reject(json.dumps(failed("mystery")), "reason")
+
+
+def test_failed_with_items_rejects() -> None:
+    reject(json.dumps({**failed("other"), "items": []}), "unexpected key")
+
+
+def test_failed_detail_with_credential_rejects() -> None:
+    bad = {**failed("other"), "failure_detail": "token ghp_" + "a" * 36}
+    reject(json.dumps(bad), "credential")
+
+
+def test_wrong_schema_rejects() -> None:
+    reject(json.dumps({**good(), "schema": 2}), "schema")
+
+
+def test_boolean_schema_rejects() -> None:
+    reject(json.dumps({**good(), "schema": True}), "schema")
+
+
+def test_unicode_place_passes() -> None:
+    assert accepted(with_item(place="#équipe-déploiement 🚀"))
+
+
+def test_validate_items_checks_items_built_in_code() -> None:
+    item = Item(
+        key="github:x",
+        item_kind=ItemKind("slack_ask"),
+        link=None,
+        place="DM",
+        waiting_since=T,
+        last_activity_at=T,
+        state=ReportedState.WAITING,
+        needed_action="Reply",
+    )
+    with pytest.raises(InvalidReport, match="key"):
+        validate_items([item], RULES, NOW)
+
+
+def test_one_line_collapses_whitespace() -> None:
+    assert one_line("  a \n\t b  ") == "a b"
+
+
+def test_one_line_drops_unprintable_characters() -> None:
+    assert one_line("a‮b\x00c") == "abc"
+
+
+def test_one_line_replaces_em_dashes() -> None:
+    assert one_line("wait — now") == "wait - now"
+
+
+def test_one_line_truncates() -> None:
+    assert one_line("abcdef", limit=3) == "abc"
