@@ -8,13 +8,14 @@ from typing import cast
 from engineering_factory.agents.base import RunFunction, run_contained
 from engineering_factory.collect import CollectContext
 from engineering_factory.ledger import LedgerItem
-from engineering_factory.report import Checked, Failed, Item, SourceReport, one_line
+from engineering_factory.report import MAX_PLACE, Checked, Failed, Item, SourceReport, one_line
 from engineering_factory.sources.github.gh import Gh, GhError, Json
 from engineering_factory.types import FailReason, ItemKind, ReportedState
 
 DEFAULT_HOST = "github.com"
 GHOST_LOGIN = "ghost"
 BOT_LOGIN_SUFFIX = "[bot]"
+SHORTENED = "..."
 ITEM_URL = re.compile(r"https://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<repo>[^/]+)/(?:pull|issues)/(?P<number>\d+)")
 
 
@@ -41,6 +42,13 @@ class Ref:
     @property
     def place(self) -> str:
         return f"{self.owner}/{self.repo}"
+
+    @property
+    def shown_place(self) -> str:
+        """owner/repo, cut from the front to fit the page's place limit, so the repo name stays whole."""
+        if len(self.place) <= MAX_PLACE:
+            return self.place
+        return SHORTENED + self.place[len(self.place) - MAX_PLACE + len(SHORTENED) :]
 
 
 @dataclass(frozen=True)
@@ -243,7 +251,7 @@ class GitHubSource:
             key=f"{ctx.spec.key_prefix}{hit.url}",
             item_kind=ItemKind(kind),
             link=hit.url,
-            place=ref.place,
+            place=ref.shown_place,
             waiting_since=standing.waiting_since,
             last_activity_at=standing.last_activity_at,
             state=standing.state,

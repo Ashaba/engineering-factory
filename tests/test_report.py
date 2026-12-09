@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -16,11 +17,13 @@ from engineering_factory.report import (
     validate_items,
 )
 from engineering_factory.secrets import credential_kind
-from engineering_factory.types import FailReason, ItemKind, ReportedState
+from engineering_factory.types import CollectsWith, FailReason, ItemKind, ReportedState
 
 T = datetime(2026, 12, 8, 15, 4, tzinfo=UTC)
 NOW = datetime(2026, 12, 8, 15, 10, tzinfo=UTC)
-RULES = ReportRules("slack:", frozenset({ItemKind("slack_ask"), ItemKind("slack_mention")}), ("slack.com",))
+RULES = ReportRules(
+    "slack:", frozenset({ItemKind("slack_ask"), ItemKind("slack_mention")}), ("slack.com",), CollectsWith.AGENT
+)
 
 
 def good_item() -> dict[str, Any]:
@@ -210,6 +213,37 @@ def test_place_with_url_rejects() -> None:
 
 def test_place_with_scheme_rejects() -> None:
     reject(with_item(place="see x" + "://y"), "place")
+
+
+def code_item(place: str) -> Item:
+    return Item(
+        key="github:https://github.com/acme/www.example.com/pull/1",
+        item_kind=ItemKind("github_review_request"),
+        link="https://github.com/acme/www.example.com/pull/1",
+        place=place,
+        waiting_since=T,
+        last_activity_at=T,
+        state=ReportedState.WAITING,
+        needed_action="Review the PR",
+    )
+
+
+CODE_RULES = ReportRules("github:", frozenset({ItemKind("github_review_request")}), ("github.com",), CollectsWith.CODE)
+
+
+def test_a_code_source_place_may_look_like_a_link() -> None:
+    validate_items([code_item("acme/www.example.com")], CODE_RULES, NOW)
+
+
+def test_the_same_place_from_an_agent_is_rejected() -> None:
+    agent_rules = replace(CODE_RULES, collects_with=CollectsWith.AGENT)
+    with pytest.raises(InvalidReport, match="place must not hold a link or an @ mention"):
+        validate_items([code_item("acme/www.example.com")], agent_rules, NOW)
+
+
+def test_a_long_place_from_a_code_source_rejects() -> None:
+    with pytest.raises(InvalidReport, match="place is longer than 80 characters"):
+        validate_items([code_item("p" * 81)], CODE_RULES, NOW)
 
 
 def test_long_place_rejects() -> None:

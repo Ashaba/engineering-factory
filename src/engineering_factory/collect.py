@@ -41,7 +41,9 @@ class CollectContext:
     recheck: tuple[LedgerItem, ...]
 
     def rules(self) -> ReportRules:
-        return ReportRules(self.spec.key_prefix, frozenset(self.spec.kinds), self.source.link_hosts)
+        return ReportRules(
+            self.spec.key_prefix, frozenset(self.spec.kinds), self.source.link_hosts, self.spec.collects_with
+        )
 
 
 def watermark(status: SourceStatus | None, now: datetime) -> datetime:

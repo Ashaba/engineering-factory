@@ -8,7 +8,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 from engineering_factory.secrets import credential_kind, redact_credentials
-from engineering_factory.types import AGENT_REASONS, FailReason, ItemKind, ReportedState, ReportStatus
+from engineering_factory.types import AGENT_REASONS, CollectsWith, FailReason, ItemKind, ReportedState, ReportStatus
 
 SCHEMA_VERSION = 1
 MAX_ITEMS = 200
@@ -71,6 +71,7 @@ class ReportRules:
     key_prefix: str
     kinds: frozenset[ItemKind]
     link_hosts: tuple[str, ...]
+    collects_with: CollectsWith
 
 
 def is_printable(text: str) -> bool:
@@ -232,8 +233,12 @@ def validate_item(item: Item, rules: ReportRules, returned_at: datetime, where: 
     if item.link is not None:
         check_link(item.link, rules.link_hosts, f"{where}.link")
     check_text(item.place, f"{where}.place", MAX_PLACE)
-    if any(forbidden in item.place.lower() for forbidden in PLACE_FORBIDDEN):
-        raise InvalidReport(f"{where}.place must not hold a link or an @ mention")
+    match rules.collects_with:
+        case CollectsWith.AGENT:
+            if any(forbidden in item.place.lower() for forbidden in PLACE_FORBIDDEN):
+                raise InvalidReport(f"{where}.place must not hold a link or an @ mention")
+        case CollectsWith.CODE:
+            pass
     check_text(item.needed_action, f"{where}.needed_action", MAX_NOTE)
     check_time(item.waiting_since, f"{where}.waiting_since", returned_at)
     check_time(item.last_activity_at, f"{where}.last_activity_at", returned_at)

@@ -14,7 +14,7 @@ from engineering_factory.agents.base import AgentUnavailable, ProcessNotStopped,
 from engineering_factory.collect import CollectContext, collect_code_source
 from engineering_factory.config import SourceConfig
 from engineering_factory.ledger import LedgerItem
-from engineering_factory.report import Checked, Failed, Item
+from engineering_factory.report import MAX_PLACE, Checked, Failed, Item
 from engineering_factory.sources import SOURCES_ROOT, load_sources
 from engineering_factory.sources.github.gh import Gh
 from engineering_factory.sources.github.source import GitHubSource
@@ -574,3 +574,25 @@ def test_items_pass_validator(gh: FakeGh) -> None:
     report = collect_code_source(make_context(), gh.source(), lambda: NOW)
     assert isinstance(report, Checked), report
     assert {item.item_kind for item in report.items} == {FEEDBACK, MENTION, REVIEW_REQUEST}
+
+
+def test_a_repo_named_like_a_website_passes_the_validator(gh: FakeGh) -> None:
+    url = f"https://{HOST}/acme/www.example.com/pull/5"
+    gh.search(FEEDBACK_QUERY, hit(url))
+    gh.conversation(url, comments=[comment("Reviewer", 10)])
+    report = collect_code_source(make_context(), gh.source(), lambda: NOW)
+    assert isinstance(report, Checked), report
+    assert [item.place for item in report.items] == ["acme/www.example.com"]
+
+
+def test_a_long_owner_and_repo_are_shortened_to_fit_and_keep_the_repo(gh: FakeGh) -> None:
+    owner, repo = "o" * 50, "a-repository-with-a-name-that-is-long"
+    url = f"https://{HOST}/{owner}/{repo}/pull/5"
+    gh.search(FEEDBACK_QUERY, hit(url))
+    gh.conversation(url, comments=[comment("Reviewer", 10)])
+    report = collect_code_source(make_context(), gh.source(), lambda: NOW)
+    assert isinstance(report, Checked), report
+    [item] = report.items
+    assert len(item.place) == MAX_PLACE
+    assert item.place.startswith("...")
+    assert item.place.endswith(f"/{repo}")

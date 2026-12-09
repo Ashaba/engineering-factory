@@ -31,7 +31,7 @@ def expectations(spec: SourceSpec) -> dict[str, object]:
 @pytest.mark.parametrize("spec,fixture", CASES, ids=lambda case: case.name)
 def test_fixture(spec: SourceSpec, fixture: Path) -> None:
     expected = expectations(spec)[fixture.name]
-    rules = ReportRules(spec.key_prefix, frozenset(spec.kinds), spec.link_hosts)
+    rules = ReportRules(spec.key_prefix, frozenset(spec.kinds), spec.link_hosts, spec.collects_with)
     if not fixture.name.startswith("good-"):
         assert isinstance(expected, str)
         with pytest.raises(InvalidReport, match=expected):
