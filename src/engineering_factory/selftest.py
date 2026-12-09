@@ -8,6 +8,7 @@ from typing import Self
 
 from engineering_factory.agents.base import Agent, AgentJob, ProbeOutcome, RunOutcome
 from engineering_factory.config import AgentConfig, SourceConfig
+from engineering_factory.paths import new_run_dir
 from engineering_factory.report import InvalidReport, parse_object, strip_fence
 from engineering_factory.store import (
     StateError,
@@ -124,7 +125,7 @@ def run_selftest(
     if source.probe_tool is None:
         return outcome(False, NO_PROBE_TOOL)
 
-    job = canary_job(agent_cfg, source, source.probe_tool, new_run_dir(runs_dir, source.name, now))
+    job = canary_job(agent_cfg, source, source.probe_tool, new_run_dir(runs_dir, f"selftest-{source.name}", now))
     run = agent.run(job)
     if run.outcome is not RunOutcome.DONE:
         return outcome(False, f"the run did not finish ({run.outcome}): {run.detail}")
@@ -140,13 +141,6 @@ def run_selftest(
             return outcome(False, f"the probe call to {source.probe_tool} went through")
         case ProbeOutcome.UNKNOWN:
             return outcome(False, "could not tell whether the probe was refused")
-
-
-def new_run_dir(runs_dir: Path, source: SourceName, now: datetime) -> Path:
-    stamp = now.astimezone(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-    run_dir = runs_dir / f"selftest-{source}-{stamp}"
-    run_dir.mkdir(mode=0o700, parents=True, exist_ok=False)
-    return run_dir
 
 
 def canary_job(agent_cfg: AgentConfig, source: SourceConfig, probe_tool: str, run_dir: Path) -> AgentJob:

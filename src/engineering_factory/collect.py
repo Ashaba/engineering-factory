@@ -1,6 +1,6 @@
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from string import Template
@@ -8,6 +8,7 @@ from string import Template
 from engineering_factory.agents.base import Agent, AgentJob, AgentUnavailable, RunOutcome
 from engineering_factory.config import AgentConfig, MachineConfig, SourceConfig
 from engineering_factory.ledger import Ledger, LedgerItem, SourceStatus
+from engineering_factory.paths import new_run_dir
 from engineering_factory.report import (
     Checked,
     Failed,
@@ -87,7 +88,7 @@ def collect_agent_source(
 ) -> tuple[SourceReport, Cost]:
     job = AgentJob(
         prompt=build_prompt(ctx),
-        run_dir=new_run_dir(runs_dir, ctx, clock()),
+        run_dir=new_run_dir(runs_dir, ctx.spec.name, clock()),
         read_tools=ctx.source.read_tools,
         model=agent_cfg.model,
         max_turns=agent_cfg.max_turns,
@@ -126,18 +127,11 @@ def collect_code_source(ctx: CollectContext, source: CodeSource, clock: Callable
                 return invalid_report(returned_at, error)
             return report
         case Failed():
-            return report
+            return replace(report, detail=one_line(report.detail))
 
 
 def invalid_report(at: datetime, error: InvalidReport) -> Failed:
     return Failed(at, FailReason.OTHER, one_line(f"invalid report: {error}"))
-
-
-def new_run_dir(runs_dir: Path, ctx: CollectContext, at: datetime) -> Path:
-    stamp = at.astimezone(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-    run_dir = runs_dir / f"{ctx.spec.name}-{stamp}"
-    run_dir.mkdir(mode=0o700, parents=True, exist_ok=False)
-    return run_dir
 
 
 def pack_json(ctx: CollectContext) -> str:

@@ -9,7 +9,7 @@ Reply with exactly this JSON object and nothing else.
     {
       "key": "${key_prefix}example-id",
       "item_kind": "an allowed kind",
-      "link": "https://example.test/item",
+      "link": "https://example.com/item",
       "place": "a short place name",
       "waiting_since": "2026-12-08T14:00:00+00:00",
       "last_activity_at": "2026-12-08T14:00:00+00:00",

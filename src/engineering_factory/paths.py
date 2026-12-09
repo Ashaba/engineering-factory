@@ -1,9 +1,17 @@
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 PRIVATE_FOLDER_MODE = 0o700
+
+
+def new_run_dir(runs_dir: Path, prefix: str, at: datetime) -> Path:
+    stamp = at.astimezone(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    run_dir = runs_dir / f"{prefix}-{stamp}"
+    run_dir.mkdir(mode=PRIVATE_FOLDER_MODE, parents=True, exist_ok=False)
+    return run_dir
 
 
 @dataclass(frozen=True)

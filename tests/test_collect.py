@@ -55,7 +55,7 @@ GOOD = json.dumps(
             {
                 "key": "slack:C0000000000:1",
                 "item_kind": "slack_ask",
-                "link": "https://chat.example/archives/1",
+                "link": "https://chat.example.com/archives/1",
                 "place": "DM",
                 "waiting_since": "2026-12-08T14:00:00+00:00",
                 "last_activity_at": "2026-12-08T14:00:00+00:00",
@@ -81,7 +81,7 @@ def make_spec(tmp_path: Path, collects_with: CollectsWith = CollectsWith.AGENT) 
         key_prefix="slack:",
         folder=folder,
         kinds={ItemKind("slack_ask"): "Slack ask", ItemKind("slack_mention"): "Slack mention"},
-        link_hosts=("chat.example",),
+        link_hosts=("chat.example.com",),
         owner_fields=("slack_user_id",),
         options={},
     )
@@ -119,7 +119,7 @@ def make_item(
         key=key,
         source=source,
         item_kind=ItemKind("slack_ask"),
-        link="https://chat.example/archives/1",
+        link="https://chat.example.com/archives/1",
         place="DM",
         waiting_since=waiting_since,
         last_activity_at=waiting_since,
@@ -224,11 +224,11 @@ def test_context_owner_holds_only_the_spec_fields(tmp_path: Path) -> None:
 
 def test_context_rules_come_from_spec_and_source(tmp_path: Path) -> None:
     spec = make_spec(tmp_path)
-    source = replace(make_source(spec), link_hosts=("other.example",))
+    source = replace(make_source(spec), link_hosts=("other.example.com",))
     rules = context_for(spec, source, make_cfg(source), make_ledger(tmp_path, []), NOW).rules()
     assert rules.key_prefix == "slack:"
     assert rules.kinds == {"slack_ask", "slack_mention"}
-    assert rules.link_hosts == ("other.example",)
+    assert rules.link_hosts == ("other.example.com",)
 
 
 def test_prompt_has_rules_instructions_pack_contract(tmp_path: Path) -> None:
@@ -244,7 +244,7 @@ def test_prompt_has_rules_instructions_pack_contract(tmp_path: Path) -> None:
 def test_prompt_contract_is_filled(tmp_path: Path) -> None:
     p = build_prompt(make_ctx(tmp_path))
     assert "slack_ask, slack_mention" in p
-    assert "chat.example" in p
+    assert "chat.example.com" in p
     assert "slack:example-id" in p
     assert "${" not in p
 
@@ -259,7 +259,7 @@ def test_prompt_pack_is_json_with_offset_times(tmp_path: Path) -> None:
         "watermark": "2026-12-05T15:00:00+00:00",
         "owner": {"slack_user_id": "U0000000000"},
         "recheck": [
-            {"key": "slack:1", "item_kind": "slack_ask", "link": "https://chat.example/archives/1", "place": "DM"}
+            {"key": "slack:1", "item_kind": "slack_ask", "link": "https://chat.example.com/archives/1", "place": "DM"}
         ],
     }
 
@@ -364,7 +364,7 @@ class FakeCodeSource:
         return self.result
 
 
-def reported_item(link: str | None = "https://chat.example/archives/1") -> Item:
+def reported_item(link: str | None = "https://chat.example.com/archives/1") -> Item:
     return Item(
         key="slack:C0000000000:1",
         item_kind=ItemKind("slack_ask"),
@@ -385,7 +385,7 @@ def test_code_source_checked_report_passes_through(tmp_path: Path) -> None:
 
 
 def test_code_source_items_validated(tmp_path: Path) -> None:
-    source = FakeCodeSource(Checked(NOW, (reported_item(link="https://evil.example/x"),)))
+    source = FakeCodeSource(Checked(NOW, (reported_item(link="https://evil.example.com/x"),)))
     report = collect_code_source(make_ctx(tmp_path), source, clock)
     assert isinstance(report, Failed) and report.reason is FailReason.OTHER
     assert report.checked_at == NOW
@@ -395,6 +395,29 @@ def test_code_source_items_validated(tmp_path: Path) -> None:
 def test_code_source_failed_report_passes_through(tmp_path: Path) -> None:
     failed = Failed(NOW, FailReason.AUTH_REQUIRED, "sign in")
     assert collect_code_source(make_ctx(tmp_path), FakeCodeSource(failed), clock) == failed
+
+
+def test_code_source_failed_detail_is_one_line_and_redacted(tmp_path: Path) -> None:
+    token = "ghp_" + "a" * 36
+    failed = Failed(NOW, FailReason.TOOL_ERROR, f"gh failed\n  with {token}\nsee log")
+    report = collect_code_source(make_ctx(tmp_path), FakeCodeSource(failed), clock)
+    assert report == Failed(NOW, FailReason.TOOL_ERROR, "gh failed with <github token> see log")
+
+
+def test_failed_reports_carry_clock_time_not_context_time(tmp_path: Path) -> None:
+    ticks = iter(NOW + timedelta(minutes=minute) for minute in range(1, 20))
+
+    def ticking_clock() -> datetime:
+        return next(ticks)
+
+    ctx = make_ctx(tmp_path)
+    code_report = collect_code_source(ctx, FakeCodeSource(error=RuntimeError("boom")), ticking_clock)
+    agent_report, _ = collect_agent_source(
+        ctx, FakeAgent(final_text="not json"), AGENT_CFG, tmp_path / "runs", ticking_clock
+    )
+    assert isinstance(code_report, Failed) and isinstance(agent_report, Failed)
+    assert code_report.checked_at > ctx.now
+    assert agent_report.checked_at > code_report.checked_at
 
 
 def test_code_source_exception_is_failed(tmp_path: Path) -> None:
