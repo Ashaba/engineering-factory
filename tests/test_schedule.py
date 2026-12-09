@@ -20,6 +20,7 @@ from engineering_factory.schedule import (
     ScheduleError,
     entries_present,
     install,
+    lines_without_tick,
     remove,
 )
 from engineering_factory.tick import TICK_INTERVAL
@@ -198,7 +199,8 @@ def test_linux_crontab_keeps_other_lines(paths: FactoryPaths, system: FakeSystem
     assert system.cron_lines()[:2] == OTHER_CRON_LINES
     assert system.cron_lines()[2:] == [
         f"*/{TICK_MINUTES} * * * * ENGINEERING_FACTORY_HOME={shlex.quote(str(paths.home))} "
-        f"PATH={shlex.quote(SEARCH_PATH)} {EXE} tick {CRON_MARKER}"
+        f"PATH={shlex.quote(SEARCH_PATH)} {EXE} tick "
+        f">> {shlex.quote(str(paths.logs_dir / 'engineering-factory.tick.log'))} 2>&1 {CRON_MARKER}"
     ]
 
 
@@ -218,10 +220,23 @@ def test_linux_crontab_line_quotes_every_value(paths: FactoryPaths, system: Fake
         f"PATH={SEARCH_PATH}",
         str(spaced),
         "tick",
+        ">>",
+        str(paths.logs_dir / "engineering-factory.tick.log"),
+        "2>&1",
         "#",
         "engineering-factory",
         "tick",
     ]
+
+
+def test_linux_crontab_log_path_with_a_space_is_quoted(tmp_path: Path, system: FakeSystem) -> None:
+    spaced_paths = FactoryPaths(tmp_path / "my factory")
+
+    install(EXE, spaced_paths, "linux", system)
+
+    [line] = marker_lines(system)
+    assert f">> {shlex.quote(str(spaced_paths.logs_dir / 'engineering-factory.tick.log'))} 2>&1 " in line
+    assert lines_without_tick(system.cron_lines()) == []
 
 
 def test_linux_crontab_one_marker_line_after_two_installs(paths: FactoryPaths, system: FakeSystem) -> None:

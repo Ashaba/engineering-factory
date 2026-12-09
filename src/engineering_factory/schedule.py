@@ -170,7 +170,8 @@ def launch_agent_loaded(agent: LaunchAgent, run: RunFunction) -> Finding:
 
 def install_cron_line(executable: Path, paths: FactoryPaths, run: RunFunction) -> str:
     environment = " ".join(f"{name}={shlex.quote(value)}" for name, value in scheduled_environment(paths).items())
-    line = f"*/{TICK_MINUTES} * * * * {environment} {shlex.quote(str(executable))} tick {CRON_MARKER}"
+    log = shlex.quote(str(log_file(paths, TICK_LABEL)))
+    line = f"*/{TICK_MINUTES} * * * * {environment} {shlex.quote(str(executable))} tick >> {log} 2>&1 {CRON_MARKER}"
     write_crontab(run, [*lines_without_tick(read_crontab(run).splitlines()), line])
     return f"added the tick to the crontab, every {TICK_MINUTES} minutes"
 
