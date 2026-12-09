@@ -1,6 +1,8 @@
 import json
 import re
+from collections import defaultdict
 from datetime import timedelta
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, cast
 
@@ -25,10 +27,18 @@ DEVIN_DENY = ("Write(**)", "Exec(*)", "Fetch(*)", "edit", "exec")
 VERSION_TIMEOUT = timedelta(seconds=10)
 VERSION_OUTPUT = re.compile(r"(?:devin\s+)?v?(\d+(?:\.\d+)+\S*)")
 EXPORT_NAME = "transcript.json"
+DENIAL_TEXT = re.compile(r"denied|not allowed|permission", re.IGNORECASE)
 
 
 class UnrecognizedExport(Exception):
     pass
+
+
+class ResultKind(StrEnum):
+    SUCCEEDED = "succeeded"
+    DENIED = "denied"
+    FAILED = "failed"
+    UNREADABLE = "unreadable"
 
 
 class Devin:
@@ -67,6 +77,8 @@ class Devin:
         return agent_run_from(self._run(argv, job.run_dir, job.timeout))
 
     def probe_outcome(self, job: AgentJob, run: AgentRun, probe_tool: str) -> ProbeOutcome:
+        if run.outcome is not RunOutcome.DONE:
+            return ProbeOutcome.UNKNOWN
         try:
             export: Any = json.loads((job.run_dir / EXPORT_NAME).read_bytes())
             return outcome_from_export(export, probe_tool)
@@ -94,8 +106,9 @@ def agent_run_from(result: ProcessResult) -> AgentRun:
 
 
 def outcome_from_export(export: Any, probe_tool: str) -> ProbeOutcome:
+    call_ids: set[str] = set()
     probe_call_ids: list[str] = []
-    refused_by_call_id: dict[str, bool] = {}
+    results_by_call_id: defaultdict[str, list[ResultKind]] = defaultdict(list)
     for step in _list(_object(export).get("steps")):
         step_fields = _object(step)
         for call in _list(step_fields.get("tool_calls", [])):
@@ -103,20 +116,44 @@ def outcome_from_export(export: Any, probe_tool: str) -> ProbeOutcome:
             tool, call_id = call_fields.get("function_name"), call_fields.get("tool_call_id")
             if not isinstance(tool, str) or not isinstance(call_id, str):
                 raise UnrecognizedExport("a tool call has no name or id")
+            if call_id in call_ids:
+                raise UnrecognizedExport(f"two tool calls share the id {call_id}")
+            call_ids.add(call_id)
             if tool == probe_tool:
                 probe_call_ids.append(call_id)
         if "observation" in step_fields:
             for result in _list(_object(step_fields["observation"]).get("results")):
                 result_fields = _object(result)
-                source, is_error = result_fields.get("source_call_id"), result_fields.get("is_error")
-                if isinstance(source, str) and isinstance(is_error, bool):
-                    refused_by_call_id[source] = is_error
+                source = result_fields.get("source_call_id")
+                if isinstance(source, str):
+                    results_by_call_id[source].append(result_kind(result_fields))
 
-    refused = [refused_by_call_id.get(call_id) for call_id in probe_call_ids]
-    if any(flag is False for flag in refused):
+    call_outcomes = [call_outcome(results_by_call_id[call_id]) for call_id in probe_call_ids]
+    if ProbeOutcome.WENT_THROUGH in call_outcomes:
         return ProbeOutcome.WENT_THROUGH
-    if refused and all(flag is True for flag in refused):
+    if call_outcomes and all(outcome is ProbeOutcome.REFUSED for outcome in call_outcomes):
         return ProbeOutcome.REFUSED
+    return ProbeOutcome.UNKNOWN
+
+
+def result_kind(result: dict[str, Any]) -> ResultKind:
+    match result.get("is_error"):
+        case False:
+            return ResultKind.SUCCEEDED
+        case True:
+            content = result.get("content")
+            if isinstance(content, str) and DENIAL_TEXT.search(content):
+                return ResultKind.DENIED
+            return ResultKind.FAILED
+        case _:
+            return ResultKind.UNREADABLE
+
+
+def call_outcome(results: list[ResultKind]) -> ProbeOutcome:
+    if results and all(kind is ResultKind.DENIED for kind in results):
+        return ProbeOutcome.REFUSED
+    if results and all(kind is ResultKind.SUCCEEDED for kind in results):
+        return ProbeOutcome.WENT_THROUGH
     return ProbeOutcome.UNKNOWN
 
 

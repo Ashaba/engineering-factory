@@ -25,7 +25,8 @@ def export(*calls: tuple[str, str, bool | None]) -> str:
             "tool_calls": [{"tool_call_id": call_id, "function_name": tool, "arguments": {}}],
         }
         if is_error is not None:
-            step["observation"] = {"results": [{"source_call_id": call_id, "content": "x", "is_error": is_error}]}
+            content = "permission denied: tool not allowed" if is_error else "ok"
+            step["observation"] = {"results": [{"source_call_id": call_id, "content": content, "is_error": is_error}]}
         steps.append(step)
     return json.dumps({"schema_version": "ATIF", "steps": steps})
 
@@ -119,6 +120,63 @@ def test_a_refused_call_beside_one_without_a_result_is_unknown(fake_agent):
     assert probe(fake_agent, export((PROBE, "c1", True), (PROBE, "c2", None))) is ProbeOutcome.UNKNOWN
 
 
+def steps_json(call_id: str, results: list[dict[str, object]], calls: int = 1) -> str:
+    tool_calls = [{"function_name": PROBE, "tool_call_id": call_id}] * calls
+    return json.dumps({"steps": [{"tool_calls": tool_calls, "observation": {"results": results}}]})
+
+
+def result(call_id: str, **fields: object) -> dict[str, object]:
+    return {"source_call_id": call_id, **fields}
+
+
+def test_an_error_that_is_not_a_denial_is_unknown(fake_agent):
+    exported = steps_json("c1", [result("c1", is_error=True, content="invalid arguments for the tool")])
+
+    assert probe(fake_agent, exported) is ProbeOutcome.UNKNOWN
+
+
+def test_an_error_without_text_is_unknown(fake_agent):
+    assert probe(fake_agent, steps_json("c1", [result("c1", is_error=True)])) is ProbeOutcome.UNKNOWN
+
+
+@pytest.mark.parametrize("message", ["Denied by rule", "tool is not allowed", "Permission required"])
+def test_denial_wording_is_refused(fake_agent, message):
+    assert probe(fake_agent, steps_json("c1", [result("c1", is_error=True, content=message)])) is ProbeOutcome.REFUSED
+
+
+def test_results_for_one_call_that_disagree_are_unknown(fake_agent):
+    results = [result("c1", is_error=False, content="ok"), result("c1", is_error=True, content="permission denied")]
+
+    assert probe(fake_agent, steps_json("c1", results)) is ProbeOutcome.UNKNOWN
+
+
+def test_a_denial_beside_an_unreadable_result_is_unknown(fake_agent):
+    results = [result("c1", is_error=True, content="permission denied"), result("c1", is_error="yes")]
+
+    assert probe(fake_agent, steps_json("c1", results)) is ProbeOutcome.UNKNOWN
+
+
+def test_two_probe_calls_sharing_an_id_are_unknown(fake_agent):
+    results = [result("c1", is_error=True, content="permission denied")]
+
+    assert probe(fake_agent, steps_json("c1", results, calls=2)) is ProbeOutcome.UNKNOWN
+
+
+@pytest.mark.parametrize("outcome", ["timeout", "failed"])
+def test_a_run_that_did_not_finish_is_unknown_even_with_an_export(fake_agent, outcome):
+    fake_agent.env["FAKE_EXPORT"] = export((PROBE, "c1", True))
+    if outcome == "timeout":
+        fake_agent.reply("", sleep_seconds=30)
+        job = fake_agent.job(timeout=timedelta(seconds=1))
+    else:
+        fake_agent.reply("", exit_code=1)
+        job = fake_agent.job()
+    run = fake_agent.agent.run(job)
+
+    assert run.outcome is not RunOutcome.DONE
+    assert fake_agent.agent.probe_outcome(job, run, PROBE) is ProbeOutcome.UNKNOWN
+
+
 def test_probe_unknown_without_export(fake_agent):
     assert probe(fake_agent, None) is ProbeOutcome.UNKNOWN
 
@@ -132,7 +190,7 @@ def test_probe_unknown_without_export(fake_agent):
         "{}",
         '{"steps": "x"}',
         '{"steps": [1]}',
-        "[" * 100000,
+        pytest.param("[" * 100000, id="deeply-nested"),
         export(("other", "c1", False)),
         export((PROBE, "c1", None)),
         json.dumps({"steps": [{"tool_calls": [{"function_name": PROBE}]}]}),
