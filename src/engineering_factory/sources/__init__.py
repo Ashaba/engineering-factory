@@ -63,7 +63,7 @@ def load_code_source(spec: SourceSpec) -> CodeSource:
 def _load_spec(folder: Path) -> SourceSpec:
     try:
         raw = tomllib.loads((folder / SOURCE_TOML).read_text())
-    except (OSError, tomllib.TOMLDecodeError) as error:
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         raise SourceError(f"{folder.name}: cannot read {SOURCE_TOML}: {error}") from error
 
     unknown = sorted(raw.keys() - REQUIRED_KEYS - OPTIONAL_KEYS)

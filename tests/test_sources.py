@@ -140,13 +140,26 @@ def test_unknown_collects_with_rejects(tmp_path: Path) -> None:
 
 
 def test_unknown_top_level_key_rejects(tmp_path: Path) -> None:
-    write_source(tmp_path, "slack", SLACK_TOML + 'surprise = "x"\n', ("instructions.md",))
-    with pytest.raises(SourceError, match="surprise"):
+    write_source(tmp_path, "slack", 'surprise = "x"\n' + SLACK_TOML, ("instructions.md",))
+    with pytest.raises(SourceError, match="slack.*unknown key surprise"):
+        load_sources(tmp_path)
+
+
+def test_missing_required_key_rejects(tmp_path: Path) -> None:
+    write_source(tmp_path, "slack", SLACK_TOML.replace('key_prefix = "slack:"\n', ""), ("instructions.md",))
+    with pytest.raises(SourceError, match="slack.*missing key key_prefix"):
         load_sources(tmp_path)
 
 
 def test_invalid_toml_names_the_folder(tmp_path: Path) -> None:
     write_source(tmp_path, "slack", "name = ", ("instructions.md",))
+    with pytest.raises(SourceError, match="slack"):
+        load_sources(tmp_path)
+
+
+def test_undecodable_toml_names_the_folder(tmp_path: Path) -> None:
+    folder = write_source(tmp_path, "slack", "", ("instructions.md",))
+    (folder / "source.toml").write_bytes(b"\xff\xfe\x00")
     with pytest.raises(SourceError, match="slack"):
         load_sources(tmp_path)
 
