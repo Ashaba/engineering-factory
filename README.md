@@ -169,8 +169,8 @@ To check one tick by hand:
 engineering-factory tick
 ```
 
-It prints `tick ok`, `tick partial: not checked: <sources>` or `tick failed: <reason>`. A tick that finds another
-tick running exits at once.
+It prints `tick ok`, `tick partial: not checked: <sources>` or `tick failed: <reason>` to stderr. A tick that finds
+another tick running prints "another tick is running; nothing to do" to stderr and exits at once.
 
 ## Open the page
 
@@ -191,7 +191,7 @@ What you see:
 - A side rail with each source's last check, the last tick, and this month's spend.
 
 An item you answer disappears when a check sees the answer. An item with no new activity for 5 working days moves to
-"No reply seen" for 7 days, and is removed after 14. New activity brings it back.
+"No reply seen" for 7 days, and is removed 14 days after it moved there. New activity brings it back.
 
 If the port is in use, `serve` says so and exits. If the config or state cannot be read, the page says why. It
 never shows an empty list in place of an error.
@@ -226,7 +226,8 @@ When no rows are listed, the page says "Nothing is waiting on you." only if ever
 banner shows. Otherwise it says "No items to show. See Sources."
 
 A red banner says `stale since <time>` when no tick has finished in the last 30 minutes inside the working window.
-It names the last tick's outcome. If the server itself is down, your browser says it cannot connect.
+If no tick has finished since the window opened, the 30 minutes count from the moment it opened. The banner names the
+last tick's outcome. If the server itself is down, your browser says it cannot connect.
 
 `engineering-factory doctor` checks the whole machine and prints one line per check: `config`, `persona`, each
 agent's persona and self-test, `github auth`, `page` and `scheduler`. A line starts with `pass`, `fail` or
@@ -296,8 +297,9 @@ scripts/scrub-check.sh
 ```
 
 `scripts/scrub-check.sh` fails when a tracked file holds a Slack id, a host outside a short allowlist, an absolute
-home path, or a word from `~/.config/engineering-factory/scrub-words.txt` when that file exists. Keep that private
-word list on your machine, never in the repo. The script reads tracked and staged files, so `git add` new files
+home path, or a word from `scrub-words.txt`, one word per line. It reads that file from
+`$ENGINEERING_FACTORY_HOME` when the variable is set, and from `~/.config/engineering-factory/` otherwise. When the
+file does not exist, the private word check is skipped, as in CI. Keep the list on your machine, never in the repo. The script reads tracked and staged files, so `git add` new files
 before you run it.
 
 Link the pre-push hook once. It runs the scrub check and the tests before each push.

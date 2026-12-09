@@ -5,13 +5,14 @@ Stdlib only and Python 3.9 compatible, so it runs under any system python3.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_WORDS_FILE = Path.home() / ".config" / "engineering-factory" / "scrub-words.txt"
+WORDS_FILE_NAME = "scrub-words.txt"
 SKIPPED_FILE_NAMES = {"uv.lock"}
 ALLOWED_HOSTS = (
     "github.com",
@@ -31,6 +32,13 @@ PLACEHOLDER_SLACK_ID = re.compile(r"^[CUWSG]0+$")
 URL_HOST = re.compile(r"https?://(?:[^/?#\s@\"'<>)]*@)?([A-Za-z0-9.-]+)")
 HOME_PATH = re.compile(r"(?:/Users|/home)/[a-z][a-z0-9._-]*")
 CI_HOME_PATH = "/home/runner"
+
+
+def default_words_file(env=os.environ):
+    """Where the private word list lives: the same folder the factory uses (see FactoryPaths.scrub_words)."""
+    configured = env.get("ENGINEERING_FACTORY_HOME")
+    home = Path(configured) if configured else Path.home() / ".config" / "engineering-factory"
+    return home / WORDS_FILE_NAME
 
 
 def slack_id_hits(line: str) -> list[str]:
@@ -99,8 +107,8 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     words_file: Path | None = args.words
-    if words_file is None and DEFAULT_WORDS_FILE.is_file():
-        words_file = DEFAULT_WORDS_FILE
+    if words_file is None and default_words_file().is_file():
+        words_file = default_words_file()
     if words_file is not None and not words_file.is_file():
         parser.error(f"words file not found: {words_file}")
     words_pattern = load_words_pattern(words_file) if words_file is not None else None
