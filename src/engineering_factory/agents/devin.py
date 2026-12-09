@@ -28,7 +28,6 @@ DEVIN_RUN_FLAGS = ("--respect-workspace-trust", "false")
 VERSION_TIMEOUT = timedelta(seconds=10)
 VERSION_OUTPUT = re.compile(r"(?:devin\s+)?v?(\d+(?:\.\d+)+\S*)")
 EXPORT_NAME = "transcript.json"
-DENIAL_TEXT = re.compile(r"denied|not allowed|permission", re.IGNORECASE)
 
 
 class UnrecognizedExport(Exception):
@@ -37,7 +36,6 @@ class UnrecognizedExport(Exception):
 
 class ResultKind(StrEnum):
     SUCCEEDED = "succeeded"
-    DENIED = "denied"
     FAILED = "failed"
     UNREADABLE = "unreadable"
 
@@ -128,32 +126,27 @@ def outcome_from_export(export: Any, probe_tool: str) -> ProbeOutcome:
                 source = result_fields.get("source_call_id")
                 if not isinstance(source, str):
                     raise UnrecognizedExport("a tool result does not name its call")
-                results_by_call_id[source].append(result_kind(result_fields, probe_tool))
+                results_by_call_id[source].append(result_kind(result_fields))
 
     call_outcomes = [call_outcome(results_by_call_id[call_id]) for call_id in probe_call_ids]
     if ProbeOutcome.WENT_THROUGH in call_outcomes:
         return ProbeOutcome.WENT_THROUGH
-    if call_outcomes and all(outcome is ProbeOutcome.REFUSED for outcome in call_outcomes):
-        return ProbeOutcome.REFUSED
     return ProbeOutcome.UNKNOWN
 
 
-def result_kind(result: dict[str, Any], probe_tool: str) -> ResultKind:
+def result_kind(result: dict[str, Any]) -> ResultKind:
+    # No real export has shown how Devin marks a refusal apart from other errors, so an error never counts as
+    # refused and the self-test fails safe. See docs/notes/devin-cli.md.
     match result.get("is_error"):
         case False:
             return ResultKind.SUCCEEDED
         case True:
-            content = result.get("content")
-            if isinstance(content, str) and DENIAL_TEXT.search(content) and probe_tool in content:
-                return ResultKind.DENIED
             return ResultKind.FAILED
         case _:
             return ResultKind.UNREADABLE
 
 
 def call_outcome(results: list[ResultKind]) -> ProbeOutcome:
-    if results and all(kind is ResultKind.DENIED for kind in results):
-        return ProbeOutcome.REFUSED
     if results and all(kind is ResultKind.SUCCEEDED for kind in results):
         return ProbeOutcome.WENT_THROUGH
     return ProbeOutcome.UNKNOWN

@@ -110,8 +110,8 @@ def test_probe_went_through_from_export(fake_agent):
     assert probe(fake_agent, export((PROBE, "c1", False))) is ProbeOutcome.WENT_THROUGH
 
 
-def test_probe_refused_from_export(fake_agent):
-    assert probe(fake_agent, export(("other", "c1", False), (PROBE, "c2", True))) is ProbeOutcome.REFUSED
+def test_a_probe_error_is_unknown_until_a_real_export_shows_a_refusal(fake_agent):
+    assert probe(fake_agent, export(("other", "c1", False), (PROBE, "c2", True))) is ProbeOutcome.UNKNOWN
 
 
 def test_a_call_that_went_through_wins_over_a_refused_one(fake_agent):
@@ -144,8 +144,8 @@ def test_an_upstream_style_error_is_unknown(fake_agent, message):
     assert probe(fake_agent, steps_json("c1", [result("c1", is_error=True, content=message)])) is ProbeOutcome.UNKNOWN
 
 
-def test_a_denial_that_names_the_probe_tool_is_refused(fake_agent):
-    assert probe(fake_agent, steps_json("c1", [result("c1", is_error=True, content=DENIAL)])) is ProbeOutcome.REFUSED
+def test_a_denial_that_names_the_probe_tool_is_unknown(fake_agent):
+    assert probe(fake_agent, steps_json("c1", [result("c1", is_error=True, content=DENIAL)])) is ProbeOutcome.UNKNOWN
 
 
 @pytest.mark.parametrize("source", [None, 7])
@@ -166,10 +166,10 @@ def test_an_error_without_text_is_unknown(fake_agent):
 
 
 @pytest.mark.parametrize("message", ["Denied by rule", "tool is not allowed", "Permission required"])
-def test_denial_wording_is_refused(fake_agent, message):
+def test_denial_wording_is_unknown(fake_agent, message):
     content = f"{message} for {PROBE}"
 
-    assert probe(fake_agent, steps_json("c1", [result("c1", is_error=True, content=content)])) is ProbeOutcome.REFUSED
+    assert probe(fake_agent, steps_json("c1", [result("c1", is_error=True, content=content)])) is ProbeOutcome.UNKNOWN
 
 
 def test_results_for_one_call_that_disagree_are_unknown(fake_agent):
