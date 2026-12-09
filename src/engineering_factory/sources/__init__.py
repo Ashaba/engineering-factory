@@ -5,10 +5,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from engineering_factory.report import SourceReport
 from engineering_factory.types import CollectsWith, ItemKind, SourceName
+
+if TYPE_CHECKING:
+    from engineering_factory.collect import CollectContext
 
 SOURCES_ROOT = Path(__file__).parent
 SOURCE_TOML = "source.toml"
@@ -45,8 +48,7 @@ class SourceSpec:
 
 
 class CodeSource(Protocol):
-    # Task 11 narrows ctx to CollectContext from engineering_factory.collect.
-    def collect(self, ctx: object) -> SourceReport: ...
+    def collect(self, ctx: "CollectContext") -> SourceReport: ...
 
 
 def load_sources(root: Path = SOURCES_ROOT) -> dict[SourceName, SourceSpec]:
