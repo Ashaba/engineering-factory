@@ -1,0 +1,42 @@
+# Stands in for `gh api`. FAKE_GH_RESPONSES names a JSON file that maps "<api path>" or
+# "<api path>?q=<search query>" to {"body": <one page>, "exit": 0, "stderr": ""}; "body" is wrapped
+# in a list when --slurp is given, as gh does. Every call's argv is appended to FAKE_GH_CALLS as one JSON line.
+# An unknown path exits 1 so a test fails loudly.
+exec "${FAKE_PYTHON:-python3}" - "$@" <<'PY'
+import json
+import os
+import sys
+
+argv = sys.argv[1:]
+with open(os.environ["FAKE_GH_CALLS"], "a") as calls:
+    calls.write(json.dumps(["gh"] + argv) + "\n")
+
+VALUE_FLAGS = {"--hostname", "-X", "--method", "-f", "-F", "-H"}
+path = None
+query = None
+index = 1
+while index < len(argv):
+    arg = argv[index]
+    if arg in VALUE_FLAGS:
+        if arg == "-f" and argv[index + 1].startswith("q="):
+            query = argv[index + 1][2:]
+        index += 2
+    elif arg.startswith("-"):
+        index += 1
+    else:
+        path = arg
+        index += 1
+
+key = path if query is None else "%s?q=%s" % (path, query)
+with open(os.environ["FAKE_GH_RESPONSES"]) as handle:
+    responses = json.load(handle)
+if key not in responses:
+    sys.stderr.write("fake gh: no response for %s\n" % key)
+    sys.exit(1)
+response = responses[key]
+sys.stderr.write(response.get("stderr", ""))
+if response.get("exit", 0) == 0:
+    body = response["body"]
+    sys.stdout.write(json.dumps([body] if "--slurp" in argv else body))
+sys.exit(response.get("exit", 0))
+PY

@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "status": "checked",
+  "checked_at": "2026-12-08T15:04:00+00:00",
+  "items": [
+    {
+      "key": "slack:D0000000000:1796738400.000100",
+      "item_kind": "slack_ask",
+      "link": "https://example.slack.com/archives/D0000000000/p1796738400000100",
+      "place": "DM",
+      "waiting_since": "2026-12-08T14:00:00+00:00",
+      "last_activity_at": "2026-12-08T14:00:00+00:00",
+      "state": "waiting",
+      "needed_action": "Answer the question about the deploy window"
+    }
+  ]
+}

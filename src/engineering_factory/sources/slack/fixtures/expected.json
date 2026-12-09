@@ -1,0 +1,11 @@
+{
+  "good-ask.json": [["slack:D0000000000:1796738400.000100", "waiting"]],
+  "good-mention.json": [["slack:C0000000000:1796727600.000200", "waiting"]],
+  "good-resolved-dm-recheck.json": [["slack:D0000000000:1796738400.000100", "resolved"]],
+  "good-resolved-thread-recheck.json": [["slack:C0000000000:1796727600.000200", "resolved"]],
+  "good-failed-auth-required.json": {"failed": "auth_required", "detail": "The Slack tools asked for a login"},
+  "bad-link-host.json": "host 'example.com' is not one of",
+  "bad-place-at.json": "place must not hold",
+  "bad-kind-unknown.json": "item_kind 'slack_reminder' is not one of: slack_ask, slack_mention",
+  "bad-prose-around-json.json": "not a JSON object"
+}

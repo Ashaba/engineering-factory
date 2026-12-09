@@ -1,0 +1,9 @@
+name = "slack"
+collects_with = "agent"
+key_prefix = "slack:"
+link_hosts = ["slack.com"]
+owner_fields = ["slack_user_id"]
+
+[kinds]
+slack_ask = "Slack ask"
+slack_mention = "Slack mention"

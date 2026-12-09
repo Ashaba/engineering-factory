@@ -129,7 +129,7 @@ Run the script with `subprocess` on files in `tmp_path`:
 def test_real_looking_slack_id_fails(tmp_path): assert hits(tmp_path, "owner = 'U06" + "AB12CD9E'") == ["slack-id"]
 def test_all_zero_slack_id_passes(tmp_path): assert hits(tmp_path, "owner = 'U0000000000'") == []
 def test_uppercase_word_is_not_an_id(tmp_path): assert hits(tmp_path, "see CONTRIBUTING") == []
-def test_url_host_outside_allowlist_fails(tmp_path): assert hits(tmp_path, "https://intra." + "corp.biz/x") == ["host"]
+def test_url_host_outside_allowlist_fails(tmp_path): assert hits(tmp_path, "https:" + "//intra.corp.biz/x") == ["host"]
 def test_allowlisted_hosts_pass(tmp_path):
     assert hits(tmp_path, "https://github.com/a https://example.slack.com/b https://docs.devin.ai/c") == []
 def test_home_path_fails(tmp_path): assert hits(tmp_path, "/Users" + "/alice/x and /home" + "/bob/y") == ["home-path", "home-path"]
@@ -292,7 +292,7 @@ def test_wrong_prefix_rejects(): reject(with_item(key="github:x"), "key")
 def test_http_link_rejects(): reject(with_item(link="http://x.slack.com/a"), "link")
 def test_javascript_link_rejects(): reject(with_item(link="javascript:alert(1)"), "link")
 def test_link_host_suffix_passes(): assert accepted(with_item(link="https://team.slack.com/archives/C0/p1"))
-def test_lookalike_host_rejects(): reject(with_item(link="https://slack.com.evil.io/a"), "link")
+def test_lookalike_host_rejects(): reject(with_item(link="https:" + "//slack.com.evil.io/a"), "link")
 def test_null_link_passes(): assert accepted(with_item(link=None))
 def test_place_with_at_rejects(): reject(with_item(place="DM with @ana"), "place")
 def test_place_with_url_rejects(): reject(with_item(place="see www.x"), "place")

@@ -1,0 +1,14 @@
+# Stands in for `claude`. Records argv (NUL separated) and cwd, then replies as the test's env says:
+# FAKE_STDOUT is printed, FAKE_STDERR goes to stderr, FAKE_SLEEP delays, FAKE_EXIT is the exit code.
+if [ "$1" = "--version" ]; then
+    echo "${FAKE_VERSION_OUTPUT-2.1.340 (Claude Code)}"
+    exit "${FAKE_VERSION_EXIT:-0}"
+fi
+printf '%s\0' "$@" > "$FAKE_RECORD_DIR/argv"
+pwd > "$FAKE_RECORD_DIR/cwd"
+if [ -n "$FAKE_SLEEP" ]; then
+    sleep "$FAKE_SLEEP"
+fi
+printf '%s' "$FAKE_STDOUT"
+printf '%s' "$FAKE_STDERR" >&2
+exit "${FAKE_EXIT:-0}"

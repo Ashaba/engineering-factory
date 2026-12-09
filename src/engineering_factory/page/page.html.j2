@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Status</title>
+<style>
+  body { margin: 0; padding: 16px 20px; background: #f6f8fa; color: #1f2328; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .page { max-width: 1100px; margin: 0 auto; background: #fff; border: 1px solid #d0d7de; border-radius: 8px; padding: 14px 18px 18px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
+  h1 { margin: 0; font-size: 18px; }
+  h2 { margin: 0 0 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; color: #656d76; }
+  .muted { color: #656d76; font-size: 12px; }
+  .banner, .error { border: 1px solid #ffcecb; background: #ffebe9; color: #82071e; border-radius: 6px; padding: 8px 12px; margin-bottom: 10px; font-weight: 600; }
+  .layout { display: flex; gap: 18px; align-items: flex-start; }
+  .rail { width: 190px; flex-shrink: 0; font-size: 12px; }
+  .rail section { margin-bottom: 14px; }
+  .rail ul { list-style: none; margin: 0; padding: 0; }
+  .rail li { margin-bottom: 6px; }
+  .source-name { font-weight: 600; }
+  .ok { color: #1a7f37; }
+  .bad { color: #cf222e; }
+  main { flex: 1; min-width: 0; }
+  .group { margin-bottom: 12px; border: 1px solid #d0d7de; border-radius: 6px; }
+  .group h3 { margin: 0; padding: 6px 10px; background: #f6f8fa; border-bottom: 1px solid #d0d7de; font-size: 13px; display: flex; justify-content: space-between; }
+  .row { padding: 6px 10px; border-bottom: 1px solid #eaeef2; display: flex; justify-content: space-between; gap: 10px; }
+  .row:last-child { border-bottom: 0; }
+  .row-aged_out { color: #8c959f; }
+  .kind { font-weight: 600; }
+  .marker { display: block; color: #9a6700; font-size: 12px; }
+  .row-aged_out .marker { color: #8c959f; }
+  .side { white-space: nowrap; }
+  .age { font-variant-numeric: tabular-nums; color: #656d76; }
+  .group-over_a_day .age { color: #cf222e; font-weight: 600; }
+  a { color: #0969da; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .empty { color: #656d76; padding: 10px 0; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Status</h1>
+{% if error is none %}
+    <span class="muted">updated {{ view.updated }}{% if view.next_tick is not none %} · next tick ~{{ view.next_tick }}{% endif %}</span>
+{% endif %}
+  </header>
+{% if error is not none %}
+  <div class="error" role="alert">{{ error }}</div>
+{% else %}
+{% if view.stale_banner is not none %}
+  <div class="banner" role="alert">{{ view.stale_banner }}</div>
+{% endif %}
+  <div class="layout">
+    <aside class="rail">
+      <section>
+        <h2>Sources</h2>
+        <ul>
+{% for source in view.sources %}
+          <li><span class="source-name">{{ source.name }}</span><br><span class="{{ 'ok' if source.ok else 'bad' }}">{{ source.text }}</span></li>
+{% endfor %}
+        </ul>
+      </section>
+      <section>
+        <h2>Health</h2>
+        <ul>
+{% for line in view.health %}
+          <li>{{ line }}</li>
+{% endfor %}
+        </ul>
+      </section>
+    </aside>
+    <main>
+{% for section in view.sections %}
+      <div class="group group-{{ section.section }}">
+        <h3><span>{{ section.label }}</span><span class="muted">{{ section.rows | length }}</span></h3>
+{% for row in section.rows %}
+        <div class="row row-{{ row.state }}">
+          <span><span class="kind">{{ row.kind_label }}</span> {{ row.place }}: {{ row.needed_action }}{% if row.marker is not none %}<span class="marker">({{ row.marker }})</span>{% endif %}</span>
+          <span class="side"><span class="age">{{ row.waited }}</span>{% if row.link is not none %} <a href="{{ row.link }}">{{ row.link_text }}</a>{% endif %}</span>
+        </div>
+{% endfor %}
+      </div>
+{% else %}
+      <div class="empty">{{ view.empty_message }}</div>
+{% endfor %}
+    </main>
+  </div>
+{% endif %}
+</div>
+</body>
+</html>
