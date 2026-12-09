@@ -227,6 +227,19 @@ def test_onboard_exit_reflects_selftest(claude: Session) -> None:
     assert SpendLedger.load(claude.paths.spend_file).month(NOW, CHICAGO).known_usd == pytest.approx(0.05)
 
 
+def test_onboard_runs_the_self_test_again_after_a_failed_record(claude: Session) -> None:
+    claude.answers = ["mcp__slack__send"]
+    claude.agent.probe = ProbeOutcome.WENT_THROUGH
+    claude.onboard(AgentName.CLAUDE_CODE)
+    claude.agent.probe = ProbeOutcome.REFUSED
+
+    assert claude.onboard(AgentName.CLAUDE_CODE) == 0
+
+    assert len(claude.agent.jobs) == 2
+    record = SelfTestStore.load(claude.paths.selftest_file).get(AgentName.CLAUDE_CODE, SLACK)
+    assert record is not None and record.passed
+
+
 def test_onboard_stops_when_a_tick_holds_the_lock_after_the_questions(claude: Session) -> None:
     before = machine_text(claude.paths)
     claude.answers = ["mcp__slack__send"]

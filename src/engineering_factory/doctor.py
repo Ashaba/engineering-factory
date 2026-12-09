@@ -21,7 +21,7 @@ from engineering_factory.page.server import LOOPBACK, PAGE_PATH
 from engineering_factory.paths import FactoryPaths
 from engineering_factory.report import one_line
 from engineering_factory.schedule import entries_present
-from engineering_factory.selftest import SelfTestStore, verified
+from engineering_factory.selftest import SelfTestAnswer, SelfTestStore, verification
 from engineering_factory.sources import SourceError, load_sources
 from engineering_factory.sources.github.source import DEFAULT_HOST
 from engineering_factory.store import StateError
@@ -150,18 +150,23 @@ def check_self_tests(
         agent = agent_for(agent_cfg)
     except CANNOT_RUN as error:
         return [could_not_check(f"{agent_cfg.name} self-test {source.name}", str(error)) for source in sources]
-    return [check_self_test(agent, source, store) for source in sources]
+    return [check_self_test(agent, agent_cfg, source, store) for source in sources]
 
 
-def check_self_test(agent: Agent, source: SourceConfig, store: SelfTestStore) -> Check:
+def check_self_test(agent: Agent, agent_cfg: AgentConfig, source: SourceConfig, store: SelfTestStore) -> Check:
     name = f"{agent.name} self-test {source.name}"
     try:
-        is_verified = verified(store, agent, source)
+        stored = verification(store, agent, agent_cfg, source)
     except CANNOT_RUN as error:
         return could_not_check(name, one_line(str(error)))
-    if is_verified:
-        return passed(name)
-    return failed(name, f"not verified for the current settings; run engineering-factory onboard {agent.name}")
+    onboard_again = f"run engineering-factory onboard {agent.name}"
+    match stored.answer:
+        case SelfTestAnswer.PASSED:
+            return passed(name)
+        case SelfTestAnswer.FAILED:
+            return failed(name, f"failed: {one_line(stored.detail)}; {onboard_again}")
+        case SelfTestAnswer.NO_RECORD:
+            return failed(name, f"not verified for the current settings; {onboard_again}")
 
 
 def check_github(cfg: MachineConfig, run: RunFunction) -> list[Check]:

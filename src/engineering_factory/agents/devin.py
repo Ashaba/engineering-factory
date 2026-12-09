@@ -23,6 +23,7 @@ from engineering_factory.store import write_json_atomic
 from engineering_factory.types import AgentName, Unknown
 
 DEVIN_DENY = ("Write(**)", "Exec(*)", "Fetch(*)", "edit", "exec")
+DEVIN_RUN_FLAGS = ("--respect-workspace-trust", "false")
 
 VERSION_TIMEOUT = timedelta(seconds=10)
 VERSION_OUTPUT = re.compile(r"(?:devin\s+)?v?(\d+(?:\.\d+)+\S*)")
@@ -69,8 +70,7 @@ class Devin:
             job.prompt,
             "--model",
             job.model,
-            "--respect-workspace-trust",
-            "false",
+            *DEVIN_RUN_FLAGS,
             "--export",
             str(export_path),
         ]
@@ -89,6 +89,7 @@ class Devin:
         home = Path.home()
         return b"\0".join(
             [
+                json.dumps({"flags": DEVIN_RUN_FLAGS, "deny": DEVIN_DENY}).encode(),
                 read_or_marker(home / ".config" / "devin" / "config.json"),
                 read_or_marker(home / ".config" / "devin" / "mcp_config.json"),
                 mcp_servers_bytes(home / ".claude.json"),

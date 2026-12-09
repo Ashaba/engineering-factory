@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from engineering_factory.agents import claude_code
 from engineering_factory.agents.base import AgentUnavailable, ProbeOutcome, RunOutcome
 from engineering_factory.agents.claude_code import CLAUDE_DENIED_TOOLS, ClaudeCode
 from engineering_factory.types import AgentName, Known, Unknown
@@ -206,5 +207,16 @@ def test_fingerprint_uses_raw_bytes_of_an_unparseable_config(tmp_home: Path):
     before = ClaudeCode().fingerprint_inputs()
 
     config.write_text("{broken again")
+
+    assert ClaudeCode().fingerprint_inputs() != before
+
+
+@pytest.mark.parametrize(
+    "constant, value",
+    [("CLAUDE_RUN_FLAGS", ("--permission-mode", "default")), ("CLAUDE_DENIED_TOOLS", ("Bash",))],
+)
+def test_fingerprint_changes_with_the_adapter_run_settings(tmp_home: Path, monkeypatch, constant, value):
+    before = ClaudeCode().fingerprint_inputs()
+    monkeypatch.setattr(claude_code, constant, value)
 
     assert ClaudeCode().fingerprint_inputs() != before

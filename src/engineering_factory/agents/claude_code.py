@@ -22,6 +22,18 @@ from engineering_factory.store import write_json_atomic
 from engineering_factory.types import AgentName, Cost, Known, Unknown
 
 CLAUDE_DENIED_TOOLS = ("Bash", "Edit", "Write", "NotebookEdit", "WebFetch")
+CLAUDE_RUN_FLAGS = (
+    "--output-format",
+    "json",
+    "--setting-sources",
+    "project",
+    "--permission-mode",
+    "dontAsk",
+    "--permission-prompts",
+    "none",
+    "--tools",
+    "",
+)
 
 VERSION_TIMEOUT = timedelta(seconds=10)
 VERSION_OUTPUT = re.compile(r"(\d+(?:\.\d+)+\S*) \(Claude Code\)")
@@ -47,16 +59,7 @@ class ClaudeCode:
             "claude",
             "-p",
             job.prompt,
-            "--output-format",
-            "json",
-            "--setting-sources",
-            "project",
-            "--permission-mode",
-            "dontAsk",
-            "--permission-prompts",
-            "none",
-            "--tools",
-            "",
+            *CLAUDE_RUN_FLAGS,
             "--allowedTools",
             ",".join(job.read_tools),
             "--settings",
@@ -79,8 +82,9 @@ class ClaudeCode:
 
     def fingerprint_inputs(self) -> bytes:
         home = Path.home()
+        run_settings = json.dumps({"flags": CLAUDE_RUN_FLAGS, "deny": CLAUDE_DENIED_TOOLS}).encode()
         settings = read_or_marker(home / ".claude" / "settings.json")
-        return settings + b"\0" + mcp_servers_bytes(home / ".claude.json")
+        return b"\0".join([run_settings, settings, mcp_servers_bytes(home / ".claude.json")])
 
 
 def agent_run_from(result: ProcessResult) -> AgentRun:

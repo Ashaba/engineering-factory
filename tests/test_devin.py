@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from engineering_factory.agents import devin
 from engineering_factory.agents.base import AgentUnavailable, ProbeOutcome, RunOutcome
 from engineering_factory.agents.devin import DEVIN_DENY, Devin
 from engineering_factory.types import AgentName, Unknown
@@ -326,3 +327,13 @@ def test_fingerprint_distinguishes_missing_files(tmp_home: Path):
     write_devin_files(tmp_home, "", "")
 
     assert Devin().fingerprint_inputs() != missing
+
+
+@pytest.mark.parametrize(
+    "constant, value", [("DEVIN_RUN_FLAGS", ("--respect-workspace-trust", "true")), ("DEVIN_DENY", ("exec",))]
+)
+def test_fingerprint_changes_with_the_adapter_run_settings(tmp_home: Path, monkeypatch, constant, value):
+    before = Devin().fingerprint_inputs()
+    monkeypatch.setattr(devin, constant, value)
+
+    assert Devin().fingerprint_inputs() != before

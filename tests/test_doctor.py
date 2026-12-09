@@ -49,10 +49,11 @@ class Machine:
         self.ports: list[int] = []
         install_claude_persona(home, self.persona)
 
-    def verify_slack(self, passed: bool = True) -> None:
+    def verify_slack(self, passed: bool = True, detail: str = "") -> None:
         cfg = load_config(self.paths.machine_toml, load_sources())
+        proved = fingerprint(self.agent, cfg.agents[self.agent.name], cfg.sources[SLACK])
         store = SelfTestStore.load(self.paths.selftest_file)
-        store.put(SelfTestRecord(self.agent.name, SLACK, fingerprint(self.agent, cfg.sources[SLACK]), passed, "", NOW))
+        store.put(SelfTestRecord(self.agent.name, SLACK, proved, passed, detail, NOW))
         store.save()
 
     def http_get(self, port: int) -> int:
@@ -173,11 +174,16 @@ def test_doctor_unverified_source_fails(tmp_path: Path, tmp_home: Path) -> None:
     assert machine.agent.jobs == []
 
 
-def test_doctor_failed_self_test_record_fails(tmp_path: Path, tmp_home: Path) -> None:
+def test_doctor_failed_self_test_record_fails_with_its_detail(tmp_path: Path, tmp_home: Path) -> None:
     machine = Machine(tmp_path, tmp_home)
-    machine.verify_slack(passed=False)
+    machine.verify_slack(passed=False, detail="the agent created canary.txt, so it can write")
 
-    assert machine.doctor()["claude-code self-test slack"].result is FAIL
+    check = machine.doctor()["claude-code self-test slack"]
+
+    assert check.result is FAIL
+    assert check.detail == (
+        "failed: the agent created canary.txt, so it can write; run engineering-factory onboard claude-code"
+    )
 
 
 def test_doctor_changed_settings_fail_the_self_test(machine: Machine) -> None:

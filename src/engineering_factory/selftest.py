@@ -4,6 +4,7 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
 from typing import Self
 
@@ -30,6 +31,18 @@ NO_PROBE_TOOL = "probe_tool not set; run onboard"
 RECORD_FIELDS = frozenset({"agent", "source", "fingerprint", "passed", "detail", "at"})
 
 type RecordKey = tuple[AgentName, SourceName]
+
+
+class SelfTestAnswer(StrEnum):
+    PASSED = "passed"
+    FAILED = "failed"
+    NO_RECORD = "no_record"
+
+
+@dataclass(frozen=True)
+class Verification:
+    answer: SelfTestAnswer
+    detail: str
 
 
 @dataclass(frozen=True)
@@ -100,9 +113,10 @@ def record_body(record: SelfTestRecord) -> dict[str, object]:
     }
 
 
-def fingerprint(agent: Agent, source: SourceConfig) -> str:
+def fingerprint(agent: Agent, agent_cfg: AgentConfig, source: SourceConfig) -> str:
     proved = {
         "version": agent.version(),
+        "model": agent_cfg.model,
         "read_tools": list(source.read_tools),
         "probe_tool": source.probe_tool,
         "agent_inputs": agent.fingerprint_inputs().hex(),
@@ -110,15 +124,19 @@ def fingerprint(agent: Agent, source: SourceConfig) -> str:
     return hashlib.sha256(json.dumps(proved, sort_keys=True).encode()).hexdigest()
 
 
-def verified(store: SelfTestStore, agent: Agent, source: SourceConfig) -> bool:
+def verification(store: SelfTestStore, agent: Agent, agent_cfg: AgentConfig, source: SourceConfig) -> Verification:
     record = store.get(agent.name, source.name)
-    return record is not None and record.passed and record.fingerprint == fingerprint(agent, source)
+    if record is None or record.fingerprint != fingerprint(agent, agent_cfg, source):
+        return Verification(SelfTestAnswer.NO_RECORD, "")
+    if record.passed:
+        return Verification(SelfTestAnswer.PASSED, "")
+    return Verification(SelfTestAnswer.FAILED, record.detail)
 
 
 def run_selftest(
     agent: Agent, agent_cfg: AgentConfig, source: SourceConfig, runs_dir: Path, now: datetime
 ) -> tuple[SelfTestRecord, Cost]:
-    proved = fingerprint(agent, source)
+    proved = fingerprint(agent, agent_cfg, source)
 
     def outcome(passed: bool, detail: str) -> SelfTestRecord:
         return SelfTestRecord(agent.name, source.name, proved, passed, detail, now)

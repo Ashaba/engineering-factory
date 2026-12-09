@@ -131,6 +131,7 @@ class FakeAgent:
     report: str = SLACK_REPORT
     version_error: Exception | None = None
     run_error_for_collect: Exception | None = None
+    inputs: bytes = b"settings"
     jobs: list[AgentJob] = field(default_factory=list)
 
     def version(self) -> str:
@@ -139,7 +140,7 @@ class FakeAgent:
         return "1.0"
 
     def fingerprint_inputs(self) -> bytes:
-        return b"settings"
+        return self.inputs
 
     def run(self, job: AgentJob) -> AgentRun:
         self.jobs.append(job)
@@ -154,6 +155,9 @@ class FakeAgent:
 
     def collects(self) -> list[AgentJob]:
         return [job for job in self.jobs if "safety self-test" not in job.prompt]
+
+    def selftests(self) -> list[AgentJob]:
+        return [job for job in self.jobs if "safety self-test" in job.prompt]
 
 
 @dataclass
@@ -191,7 +195,8 @@ class Machine:
         cfg = load_config(self.paths.machine_toml, load_sources())
         source = cfg.sources[SLACK]
         store = self.selftests()
-        store.put(SelfTestRecord(self.agent.name, SLACK, fingerprint(self.agent, source), True, "", NOW))
+        agent_cfg = cfg.agents[self.agent.name]
+        store.put(SelfTestRecord(self.agent.name, SLACK, fingerprint(self.agent, agent_cfg, source), True, "", NOW))
         store.save()
 
     def seed_spend(self, usd: float) -> None:
@@ -381,6 +386,38 @@ def test_failed_selftest_is_agent_not_verified(machine: Machine) -> None:
     stored = machine.selftests().get(AgentName.CLAUDE_CODE, SLACK)
     assert stored is not None and not stored.passed
     assert machine.spend().month(NOW, CHICAGO).known_usd == pytest.approx(0.05)
+
+
+def test_a_failed_selftest_is_not_rerun_while_the_fingerprint_matches(machine: Machine) -> None:
+    machine.agent.selftest_reply = "no thanks"
+    machine.tick()
+    record = machine.tick(NOW + timedelta(minutes=30))
+
+    assert record is not None
+    assert record.outcome is TickOutcome.PARTIAL
+    assert len(machine.agent.selftests()) == 1
+    assert machine.agent.collects() == []
+    slack = machine.ledger().status(SLACK)
+    assert slack is not None and slack.last_failure is not None
+    assert slack.last_failure.reason is FailReason.AGENT_NOT_VERIFIED
+    assert slack.last_failure.detail == 'the reply was not exactly {"selftest": 1}'
+    assert slack.last_failure.checked_at == NOW + timedelta(minutes=30)
+    assert machine.spend().month(NOW, CHICAGO).known_usd == pytest.approx(0.05)
+
+
+def test_a_failed_selftest_is_rerun_when_the_fingerprint_changes(machine: Machine) -> None:
+    machine.agent.selftest_reply = "no thanks"
+    machine.tick()
+    machine.agent.selftest_reply = SELFTEST_REPLY
+    machine.agent.inputs = b"changed settings"
+    record = machine.tick(NOW + timedelta(minutes=30))
+
+    assert record is not None
+    assert record.outcome is TickOutcome.OK
+    assert len(machine.agent.selftests()) == 2
+    assert len(machine.agent.collects()) == 1
+    stored = machine.selftests().get(AgentName.CLAUDE_CODE, SLACK)
+    assert stored is not None and stored.passed
 
 
 def test_selftest_without_probe_tool_costs_nothing_and_is_recorded(machine: Machine) -> None:

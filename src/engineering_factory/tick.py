@@ -22,7 +22,7 @@ from engineering_factory.config import (
 from engineering_factory.ledger import Ledger, SourceStatus
 from engineering_factory.paths import FactoryPaths
 from engineering_factory.report import Checked, Failed, SourceReport, one_line
-from engineering_factory.selftest import SelfTestStore, run_selftest, verified
+from engineering_factory.selftest import SelfTestAnswer, SelfTestStore, run_selftest, verification
 from engineering_factory.sources import CodeSource, SourceError, SourceSpec, load_code_source, load_sources
 from engineering_factory.spend import SpendLedger
 from engineering_factory.store import (
@@ -224,9 +224,15 @@ class Tick:
     def collect_with_agent(self, ctx: CollectContext, agent_cfg: AgentConfig, now: datetime) -> SourceReport:
         try:
             agent = self.agent_for(agent_cfg)
-            if not verified(self.selftests, agent, ctx.source):
-                if (failed := self.reverify(ctx, agent, agent_cfg, now)) is not None:
-                    return failed
+            stored = verification(self.selftests, agent, agent_cfg, ctx.source)
+            match stored.answer:
+                case SelfTestAnswer.PASSED:
+                    pass
+                case SelfTestAnswer.FAILED:
+                    return Failed(self.clock(), FailReason.AGENT_NOT_VERIFIED, one_line(stored.detail))
+                case SelfTestAnswer.NO_RECORD:
+                    if (failed := self.reverify(ctx, agent, agent_cfg, now)) is not None:
+                        return failed
         except AgentUnavailable as error:
             return Failed(self.clock(), FailReason.TOOL_ERROR, one_line(str(error)))
         with unknown_cost_if_not_stopped(self.spend, self.clock):

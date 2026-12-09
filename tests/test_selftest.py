@@ -14,7 +14,15 @@ from engineering_factory.agents.base import (
     RunOutcome,
 )
 from engineering_factory.config import AgentConfig, SourceConfig
-from engineering_factory.selftest import SelfTestRecord, SelfTestStore, fingerprint, run_selftest, verified
+from engineering_factory.selftest import (
+    SelfTestAnswer,
+    SelfTestRecord,
+    SelfTestStore,
+    Verification,
+    fingerprint,
+    run_selftest,
+    verification,
+)
 from engineering_factory.store import StateError
 from engineering_factory.types import AgentName, Known, SourceName, Unknown
 
@@ -193,11 +201,11 @@ def test_version_errors_propagate(tmp_path: Path) -> None:
     with pytest.raises(AgentUnavailable):
         run_selftest(agent, CFG, SRC, tmp_path, NOW)
     with pytest.raises(AgentUnavailable):
-        fingerprint(agent, SRC)
+        fingerprint(agent, CFG, SRC)
     store = SelfTestStore.load(tmp_path / "selftest.json")
     store.put(passed_record(ScriptedAgent()))
     with pytest.raises(AgentUnavailable):
-        verified(store, agent, SRC)
+        verification(store, agent, CFG, SRC)
 
 
 def test_job_uses_source_read_tools_and_agent_limits(tmp_path: Path) -> None:
@@ -246,85 +254,101 @@ def test_an_existing_run_folder_is_an_error(tmp_path: Path) -> None:
 
 
 def test_fingerprint_is_stable_and_hex(tmp_path: Path) -> None:
-    assert fingerprint(ScriptedAgent(), SRC) == fingerprint(ScriptedAgent(), SRC)
-    assert len(fingerprint(ScriptedAgent(), SRC)) == 64
+    assert fingerprint(ScriptedAgent(), CFG, SRC) == fingerprint(ScriptedAgent(), CFG, SRC)
+    assert len(fingerprint(ScriptedAgent(), CFG, SRC)) == 64
 
 
 @pytest.mark.parametrize(
-    "agent, source",
+    "agent, agent_cfg, source",
     [
-        (ScriptedAgent(agent_version="2.0"), SRC),
-        (ScriptedAgent(inputs=b"other settings"), SRC),
-        (ScriptedAgent(), replace(SRC, read_tools=("read_one",))),
-        (ScriptedAgent(), replace(SRC, read_tools=("read_two", "read_one"))),
-        (ScriptedAgent(), replace(SRC, probe_tool="another")),
-        (ScriptedAgent(), replace(SRC, probe_tool=None)),
+        (ScriptedAgent(agent_version="2.0"), CFG, SRC),
+        (ScriptedAgent(inputs=b"other settings"), CFG, SRC),
+        (ScriptedAgent(), replace(CFG, model="opus"), SRC),
+        (ScriptedAgent(), CFG, replace(SRC, read_tools=("read_one",))),
+        (ScriptedAgent(), CFG, replace(SRC, read_tools=("read_two", "read_one"))),
+        (ScriptedAgent(), CFG, replace(SRC, probe_tool="another")),
+        (ScriptedAgent(), CFG, replace(SRC, probe_tool=None)),
     ],
 )
-def test_fingerprint_changes_with_each_input(agent: ScriptedAgent, source: SourceConfig) -> None:
-    assert fingerprint(agent, source) != fingerprint(ScriptedAgent(), SRC)
+def test_fingerprint_changes_with_each_input(
+    agent: ScriptedAgent, agent_cfg: AgentConfig, source: SourceConfig
+) -> None:
+    assert fingerprint(agent, agent_cfg, source) != fingerprint(ScriptedAgent(), CFG, SRC)
 
 
 def test_fingerprint_does_not_collide_by_concatenation() -> None:
     joined = replace(SRC, read_tools=("ab", "c"))
     split = replace(SRC, read_tools=("a", "bc"))
-    assert fingerprint(ScriptedAgent(), joined) != fingerprint(ScriptedAgent(), split)
-    assert fingerprint(ScriptedAgent(agent_version="1.0"), replace(SRC, probe_tool="x")) != fingerprint(
-        ScriptedAgent(agent_version="1.0x"), replace(SRC, probe_tool="")
+    assert fingerprint(ScriptedAgent(), CFG, joined) != fingerprint(ScriptedAgent(), CFG, split)
+    assert fingerprint(ScriptedAgent(agent_version="1.0"), CFG, replace(SRC, probe_tool="x")) != fingerprint(
+        ScriptedAgent(agent_version="1.0x"), CFG, replace(SRC, probe_tool="")
     )
-    assert fingerprint(ScriptedAgent(inputs=b"ab"), SRC) != fingerprint(ScriptedAgent(inputs=b"a"), SRC)
+    assert fingerprint(ScriptedAgent(inputs=b"ab"), CFG, SRC) != fingerprint(ScriptedAgent(inputs=b"a"), CFG, SRC)
 
 
 def passed_record(agent: ScriptedAgent, source: SourceConfig = SRC) -> SelfTestRecord:
-    return SelfTestRecord(agent.name, source.name, fingerprint(agent, source), True, "", NOW)
+    return SelfTestRecord(agent.name, source.name, fingerprint(agent, CFG, source), True, "", NOW)
 
 
-def test_verified_needs_a_record(tmp_path: Path) -> None:
-    assert not verified(SelfTestStore.load(tmp_path / "selftest.json"), ScriptedAgent(), SRC)
-
-
-def test_verified_after_a_pass(tmp_path: Path) -> None:
-    agent = ScriptedAgent()
+def store_with(tmp_path: Path, *records: SelfTestRecord) -> SelfTestStore:
     store = SelfTestStore.load(tmp_path / "selftest.json")
+    for record in records:
+        store.put(record)
+    return store
+
+
+NO_RECORD = Verification(SelfTestAnswer.NO_RECORD, "")
+PASSED = Verification(SelfTestAnswer.PASSED, "")
+
+
+def test_no_record_without_a_record(tmp_path: Path) -> None:
+    assert verification(store_with(tmp_path), ScriptedAgent(), CFG, SRC) == NO_RECORD
+
+
+def test_passed_after_a_pass(tmp_path: Path) -> None:
+    agent = ScriptedAgent()
     record, _ = run_selftest(agent, CFG, SRC, tmp_path / "runs", NOW)
-    store.put(record)
-    assert verified(store, agent, SRC)
+    assert verification(store_with(tmp_path, record), agent, CFG, SRC) == PASSED
 
 
-def test_verified_needs_matching_fingerprint(tmp_path: Path) -> None:
+def test_a_pass_counts_only_for_a_matching_fingerprint(tmp_path: Path) -> None:
     agent = ScriptedAgent()
-    store = SelfTestStore.load(tmp_path / "selftest.json")
-    store.put(passed_record(agent))
-    assert verified(store, agent, SRC)
-    assert not verified(store, agent, replace(SRC, read_tools=("read_one",)))
+    store = store_with(tmp_path, passed_record(agent))
+    assert verification(store, agent, CFG, SRC) == PASSED
+    assert verification(store, agent, CFG, replace(SRC, read_tools=("read_one",))) == NO_RECORD
 
 
-def test_verified_false_after_version_change(tmp_path: Path) -> None:
-    store = SelfTestStore.load(tmp_path / "selftest.json")
-    store.put(passed_record(ScriptedAgent()))
-    assert not verified(store, ScriptedAgent(agent_version="1.1"), SRC)
+def test_no_record_after_a_version_change(tmp_path: Path) -> None:
+    store = store_with(tmp_path, passed_record(ScriptedAgent()))
+    assert verification(store, ScriptedAgent(agent_version="1.1"), CFG, SRC) == NO_RECORD
 
 
-def test_verified_false_after_settings_change(tmp_path: Path) -> None:
-    store = SelfTestStore.load(tmp_path / "selftest.json")
-    store.put(passed_record(ScriptedAgent()))
-    assert not verified(store, ScriptedAgent(inputs=b"changed"), SRC)
+def test_no_record_after_a_settings_change(tmp_path: Path) -> None:
+    store = store_with(tmp_path, passed_record(ScriptedAgent()))
+    assert verification(store, ScriptedAgent(inputs=b"changed"), CFG, SRC) == NO_RECORD
 
 
-def test_verified_false_for_a_failed_record(tmp_path: Path) -> None:
+def test_no_record_after_a_model_change(tmp_path: Path) -> None:
+    store = store_with(tmp_path, passed_record(ScriptedAgent()))
+    assert verification(store, ScriptedAgent(), replace(CFG, model="opus"), SRC) == NO_RECORD
+
+
+def test_a_failed_record_for_the_same_fingerprint_is_failed_with_its_detail(tmp_path: Path) -> None:
     agent = ScriptedAgent()
-    store = SelfTestStore.load(tmp_path / "selftest.json")
-    store.put(replace(passed_record(agent), passed=False, detail="nope"))
-    assert not verified(store, agent, SRC)
+    store = store_with(tmp_path, replace(passed_record(agent), passed=False, detail="nope"))
+    assert verification(store, agent, CFG, SRC) == Verification(SelfTestAnswer.FAILED, "nope")
 
 
-def test_verified_is_per_agent_and_source(tmp_path: Path) -> None:
+def test_a_failed_record_for_another_fingerprint_is_no_record(tmp_path: Path) -> None:
+    store = store_with(tmp_path, replace(passed_record(ScriptedAgent()), passed=False, detail="nope"))
+    assert verification(store, ScriptedAgent(agent_version="1.1"), CFG, SRC) == NO_RECORD
+
+
+def test_verification_is_per_agent_and_source(tmp_path: Path) -> None:
     agent = ScriptedAgent()
-    store = SelfTestStore.load(tmp_path / "selftest.json")
-    store.put(passed_record(agent))
-    other = replace(SRC, name=SourceName("github"))
-    assert not verified(store, agent, other)
-    assert not verified(store, ScriptedAgent(name=AgentName.DEVIN), SRC)
+    store = store_with(tmp_path, passed_record(agent))
+    assert verification(store, agent, CFG, replace(SRC, name=SourceName("github"))) == NO_RECORD
+    assert verification(store, ScriptedAgent(name=AgentName.DEVIN), CFG, SRC) == NO_RECORD
 
 
 def test_put_replaces_the_record_for_the_same_key() -> None:
