@@ -102,6 +102,7 @@ class LocalClock:
 
 
 def format_age(delta: timedelta) -> str:
+    delta = max(delta, timedelta(0))
     if delta < timedelta(hours=1):
         return f"{delta // timedelta(minutes=1)}m"
     if delta < timedelta(days=1):

@@ -175,6 +175,16 @@ def test_format_age_boundaries() -> None:
     assert format_age(timedelta(hours=24)) == "1d"
 
 
+def test_format_age_clamps_a_wait_that_starts_in_the_future_to_zero() -> None:
+    assert format_age(timedelta(seconds=-30)) == "0m"
+    assert format_age(timedelta(minutes=-4)) == "0m"
+
+
+def test_row_waiting_since_just_after_now_shows_zero(paths: FactoryPaths) -> None:
+    view = view_with(paths, [item(waited=timedelta(minutes=-2))])
+    assert rows_of(view, "Under a day")[0].waited == "0m"
+
+
 def test_link_text() -> None:
     assert link_text("https://github.com/o/r/pull/12") == "PR #12"
     assert link_text("https://github.com/o/r/issues/7") == "issue #7"
