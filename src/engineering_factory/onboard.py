@@ -12,7 +12,7 @@ from engineering_factory.agents import default_agent_config
 from engineering_factory.agents.base import Agent, AgentUnavailable, ProcessNotStopped, RunFunction, run_contained
 from engineering_factory.config import PERSONA_FILES, AgentConfig, ConfigError, MachineConfig, SourceConfig, load_config
 from engineering_factory.paths import FactoryPaths
-from engineering_factory.selftest import SelfTestStore, run_selftest
+from engineering_factory.selftest import SelfTestFinished, SelfTestStore, SelfTestUnfinished, run_selftest
 from engineering_factory.sources import SourceError, SourceSpec, load_sources
 from engineering_factory.spend import SpendLedger
 from engineering_factory.store import StateError, write_text_atomic
@@ -199,11 +199,16 @@ class Onboarding:
             self.out(f"{source.name}: not checked: monthly limit ({limit})")
             return False
         with unknown_cost_if_not_stopped(spend, self.clock):
-            record, cost = run_selftest(agent, agent_cfg, source, self.paths.runs_dir, now)
+            result, cost = run_selftest(agent, agent_cfg, source, self.paths.runs_dir, now)
         spend.record(cost, self.clock())
-        store.put(record)
-        self.out(f"{source.name}: pass" if record.passed else f"{source.name}: fail: {record.detail}")
-        return record.passed
+        match result:
+            case SelfTestFinished(record=record):
+                store.put(record)
+                self.out(f"{source.name}: pass" if record.passed else f"{source.name}: fail: {record.detail}")
+                return record.passed
+            case SelfTestUnfinished(detail=detail):
+                self.out(f"{source.name}: could not check: {detail}")
+                return False
 
 
 def add_agent_table(document: tomlkit.TOMLDocument, agent_cfg: AgentConfig) -> None:

@@ -60,6 +60,8 @@ class FakeAgent:
     version_error: Exception | None = None
     run_error: Exception | None = None
     probe: ProbeOutcome = ProbeOutcome.REFUSED
+    run_outcome: RunOutcome = RunOutcome.DONE
+    run_detail: str = ""
     jobs: list[AgentJob] = field(default_factory=list)
 
     def version(self) -> str:
@@ -74,7 +76,7 @@ class FakeAgent:
         self.jobs.append(job)
         if self.run_error:
             raise self.run_error
-        return AgentRun(RunOutcome.DONE, SELFTEST_REPLY, Known(0.05), "", "")
+        return AgentRun(self.run_outcome, SELFTEST_REPLY, Known(0.05), self.run_detail, "")
 
     def probe_outcome(self, job: AgentJob, run: AgentRun, probe_tool: str) -> ProbeOutcome:
         return self.probe

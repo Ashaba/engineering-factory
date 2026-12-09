@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Self
 
 from engineering_factory import agents
-from engineering_factory.agents.base import Agent, AgentUnavailable, ProcessNotStopped
+from engineering_factory.agents.base import Agent, AgentUnavailable, ProcessNotStopped, RunOutcome
 from engineering_factory.collect import CollectContext, collect_agent_source, collect_code_source, context_for
 from engineering_factory.config import (
     AgentConfig,
@@ -22,7 +22,14 @@ from engineering_factory.config import (
 from engineering_factory.ledger import Ledger, SourceStatus
 from engineering_factory.paths import FactoryPaths
 from engineering_factory.report import Checked, Failed, SourceReport, one_line
-from engineering_factory.selftest import SelfTestAnswer, SelfTestStore, run_selftest, verification
+from engineering_factory.selftest import (
+    SelfTestAnswer,
+    SelfTestFinished,
+    SelfTestStore,
+    SelfTestUnfinished,
+    run_selftest,
+    verification,
+)
 from engineering_factory.sources import CodeSource, SourceError, SourceSpec, load_code_source, load_sources
 from engineering_factory.spend import SpendLedger
 from engineering_factory.store import (
@@ -246,12 +253,18 @@ class Tick:
 
     def reverify(self, ctx: CollectContext, agent: Agent, agent_cfg: AgentConfig, now: datetime) -> Failed | None:
         with unknown_cost_if_not_stopped(self.spend, self.clock):
-            record, cost = run_selftest(agent, agent_cfg, ctx.source, self.paths.runs_dir, now)
+            result, cost = run_selftest(agent, agent_cfg, ctx.source, self.paths.runs_dir, now)
         self.spend.record(cost, self.clock())
-        self.selftests.put(record)
-        if not record.passed:
-            return Failed(self.clock(), FailReason.AGENT_NOT_VERIFIED, one_line(record.detail))
-        return self.monthly_limit_reached(now)
+        match result:
+            case SelfTestFinished(record=record):
+                self.selftests.put(record)
+                if not record.passed:
+                    return Failed(self.clock(), FailReason.AGENT_NOT_VERIFIED, one_line(record.detail))
+                return self.monthly_limit_reached(now)
+            case SelfTestUnfinished(outcome=RunOutcome.TIMEOUT, detail=detail):
+                return Failed(self.clock(), FailReason.TIMEOUT, one_line(detail))
+            case SelfTestUnfinished(detail=detail):
+                return Failed(self.clock(), FailReason.TOOL_ERROR, one_line(detail))
 
     def monthly_limit_reached(self, now: datetime) -> Failed | None:
         detail = self.spend.limit_reached(now, self.cfg.time_zone, self.cfg.monthly_usd)

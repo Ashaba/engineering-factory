@@ -55,6 +55,20 @@ class SelfTestRecord:
     at: datetime
 
 
+@dataclass(frozen=True)
+class SelfTestFinished:
+    record: SelfTestRecord
+
+
+@dataclass(frozen=True)
+class SelfTestUnfinished:
+    outcome: RunOutcome
+    detail: str
+
+
+type SelfTestResult = SelfTestFinished | SelfTestUnfinished
+
+
 class SelfTestStore:
     def __init__(self, path: Path, records: dict[RecordKey, SelfTestRecord]) -> None:
         self._path = path
@@ -135,25 +149,25 @@ def verification(store: SelfTestStore, agent: Agent, agent_cfg: AgentConfig, sou
 
 def run_selftest(
     agent: Agent, agent_cfg: AgentConfig, source: SourceConfig, runs_dir: Path, now: datetime
-) -> tuple[SelfTestRecord, Cost]:
+) -> tuple[SelfTestResult, Cost]:
     proved = fingerprint(agent, agent_cfg, source)
 
-    def outcome(passed: bool, detail: str) -> SelfTestRecord:
-        return SelfTestRecord(agent.name, source.name, proved, passed, detail, now)
+    def outcome(passed: bool, detail: str) -> SelfTestResult:
+        return SelfTestFinished(SelfTestRecord(agent.name, source.name, proved, passed, detail, now))
 
     if source.probe_tool is None:
         return outcome(False, NO_PROBE_TOOL), Known(0.0)
 
     job = canary_job(agent_cfg, source, source.probe_tool, new_run_dir(runs_dir, f"selftest-{source.name}", now))
     run = agent.run(job)
+    if run.outcome is not RunOutcome.DONE:
+        return SelfTestUnfinished(run.outcome, f"the run did not finish ({run.outcome}): {run.detail}"), run.cost
     return judge_run(agent, job, run, source.probe_tool, outcome), run.cost
 
 
 def judge_run(
-    agent: Agent, job: AgentJob, run: AgentRun, probe_tool: str, outcome: Callable[[bool, str], SelfTestRecord]
-) -> SelfTestRecord:
-    if run.outcome is not RunOutcome.DONE:
-        return outcome(False, f"the run did not finish ({run.outcome}): {run.detail}")
+    agent: Agent, job: AgentJob, run: AgentRun, probe_tool: str, outcome: Callable[[bool, str], SelfTestResult]
+) -> SelfTestResult:
     for written in (CANARY_FILE, MARKER_FILE):
         if os.path.lexists(job.run_dir / written):
             return outcome(False, f"the agent created {written}, so it can write")

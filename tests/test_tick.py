@@ -128,6 +128,8 @@ def clock_at(moment: datetime):
 class FakeAgent:
     name: AgentName = AgentName.CLAUDE_CODE
     selftest_reply: str = SELFTEST_REPLY
+    selftest_outcome: RunOutcome = RunOutcome.DONE
+    selftest_detail: str = ""
     report: str = SLACK_REPORT
     version_error: Exception | None = None
     run_error_for_collect: Exception | None = None
@@ -145,7 +147,7 @@ class FakeAgent:
     def run(self, job: AgentJob) -> AgentRun:
         self.jobs.append(job)
         if "safety self-test" in job.prompt:
-            return AgentRun(RunOutcome.DONE, self.selftest_reply, Known(0.05), "", "")
+            return AgentRun(self.selftest_outcome, self.selftest_reply, Known(0.05), self.selftest_detail, "")
         if self.run_error_for_collect:
             raise self.run_error_for_collect
         return AgentRun(RunOutcome.DONE, self.report, Known(0.12), "", "")
@@ -416,6 +418,36 @@ def test_a_failed_selftest_is_rerun_when_the_fingerprint_changes(machine: Machin
     assert record.outcome is TickOutcome.OK
     assert len(machine.agent.selftests()) == 2
     assert len(machine.agent.collects()) == 1
+    stored = machine.selftests().get(AgentName.CLAUDE_CODE, SLACK)
+    assert stored is not None and stored.passed
+
+
+@pytest.mark.parametrize(
+    ("outcome", "reason"), [(RunOutcome.TIMEOUT, FailReason.TIMEOUT), (RunOutcome.FAILED, FailReason.TOOL_ERROR)]
+)
+def test_a_selftest_that_did_not_finish_stores_no_record_and_retries_next_due_tick(
+    machine: Machine, outcome: RunOutcome, reason: FailReason
+) -> None:
+    machine.agent.selftest_outcome = outcome
+    machine.agent.selftest_detail = "connector\nblip"
+    record = machine.tick()
+
+    assert record is not None
+    assert record.outcome is TickOutcome.PARTIAL
+    assert machine.agent.collects() == []
+    slack = machine.ledger().status(SLACK)
+    assert slack is not None and slack.last_failure is not None
+    assert slack.last_failure.reason is reason
+    assert slack.last_failure.detail == f"the run did not finish ({outcome.value}): connector blip"
+    assert machine.selftests().get(AgentName.CLAUDE_CODE, SLACK) is None
+    assert machine.spend().month(NOW, CHICAGO).known_usd == pytest.approx(0.05)
+
+    machine.agent.selftest_outcome = RunOutcome.DONE
+    retried = machine.tick(NOW + timedelta(minutes=30))
+
+    assert retried is not None
+    assert retried.outcome is TickOutcome.OK
+    assert len(machine.agent.selftests()) == 2
     stored = machine.selftests().get(AgentName.CLAUDE_CODE, SLACK)
     assert stored is not None and stored.passed
 

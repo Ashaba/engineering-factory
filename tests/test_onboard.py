@@ -18,7 +18,13 @@ from onboarding_support import (
 )
 
 from engineering_factory import cli
-from engineering_factory.agents.base import AgentUnavailable, ProbeOutcome, ProcessNotStopped, run_contained
+from engineering_factory.agents.base import (
+    AgentUnavailable,
+    ProbeOutcome,
+    ProcessNotStopped,
+    RunOutcome,
+    run_contained,
+)
 from engineering_factory.config import load_config
 from engineering_factory.onboard import onboard, persona_installed
 from engineering_factory.paths import FactoryPaths
@@ -224,6 +230,18 @@ def test_onboard_exit_reflects_selftest(claude: Session) -> None:
     record = SelfTestStore.load(claude.paths.selftest_file).get(AgentName.CLAUDE_CODE, SLACK)
     assert record is not None and not record.passed
     assert record.detail == "the probe call to mcp__slack__send went through"
+    assert SpendLedger.load(claude.paths.spend_file).month(NOW, CHICAGO).known_usd == pytest.approx(0.05)
+
+
+def test_onboard_says_it_could_not_check_when_the_run_did_not_finish_and_stores_no_record(claude: Session) -> None:
+    claude.answers = ["mcp__slack__send"]
+    claude.agent.run_outcome = RunOutcome.TIMEOUT
+    claude.agent.run_detail = "took too long"
+
+    assert claude.onboard(AgentName.CLAUDE_CODE) == 1
+
+    assert "slack: could not check: the run did not finish (timeout): took too long" in claude.printed()
+    assert SelfTestStore.load(claude.paths.selftest_file).get(AgentName.CLAUDE_CODE, SLACK) is None
     assert SpendLedger.load(claude.paths.spend_file).month(NOW, CHICAGO).known_usd == pytest.approx(0.05)
 
 

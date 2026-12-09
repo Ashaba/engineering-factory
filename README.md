@@ -86,6 +86,9 @@ created, the command does not run, and the unlisted tool is refused.
 - A failed self-test is not run again on every tick. The source shows `agent_not_verified` with the reason the test
   failed until one of these inputs changes or you run `engineering-factory onboard <agent>`. Onboard always runs the
   self-test.
+- A run that does not finish, for example a timeout or a connector error, is not a result. Nothing is stored. The
+  source shows `timeout` or `tool_error` for that tick, and the next due tick runs the self-test again. `onboard`
+  prints `<source>: could not check: <detail>` and exits 1.
 
 ### Find a connector's read tool names
 
