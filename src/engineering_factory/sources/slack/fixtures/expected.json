@@ -1,0 +1,10 @@
+{
+  "good-ask.json": [["slack:D0000000000:1796738400.000100", "waiting"]],
+  "good-mention.json": [["slack:C0000000000:1796727600.000200", "waiting"]],
+  "good-resolved-recheck.json": [["slack:D0000000000:1796738400.000100", "resolved"]],
+  "good-failed-auth-required.json": {"failed": "auth_required"},
+  "bad-link-host.json": "host 'example.com' is not one of",
+  "bad-place-at.json": "place must not hold",
+  "bad-kind-unknown.json": "item_kind",
+  "bad-prose-around-json.json": "not a JSON object"
+}

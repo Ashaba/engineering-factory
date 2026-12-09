@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "status": "failed",
+  "checked_at": "2026-12-08T15:04:00+00:00",
+  "reason": "auth_required",
+  "failure_detail": "The Slack tools asked for a login"
+}
