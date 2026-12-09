@@ -1,7 +1,7 @@
 import os
 import signal
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
@@ -70,6 +70,9 @@ class ProcessResult:
     stdout: str
     stderr: str
     timed_out: bool
+
+
+type RunFunction = Callable[[Sequence[str], Path, timedelta], ProcessResult]
 
 
 def run_contained(
