@@ -40,6 +40,7 @@ teams = []
 # Minutes between checks. The tick runs every 15 minutes, so a source is checked at the first tick after this time has passed.
 interval_minutes = 15
 # Hosts a link on the page may point to. Leave it out to use the source's default.
+# If host is not github.com, set link_hosts to that host. Without it, every link is refused and the check fails.
 link_hosts = ["github.com"]
 
 [sources.slack]

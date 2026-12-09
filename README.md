@@ -39,6 +39,8 @@ This puts `engineering-factory` on your PATH. The scheduler needs it there.
 Each machine also needs:
 
 - `gh`, signed in to the GitHub host you use, for the GitHub source: `gh auth login`.
+  If that host is not `github.com`, set `host` and also set `link_hosts` to that host in `[sources.github]`.
+  Without `link_hosts`, every link is refused and the check fails.
 - `claude` (Claude Code) or `devin`, for the Slack source. Install only the agent this machine uses.
 - The persona folder: a folder with `persona/beliefs.md` and `persona/voice.md` inside. The factory checks that
   both files exist before any agent run.
