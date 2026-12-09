@@ -204,7 +204,7 @@ class Tick:
     def record(self, started_at: datetime, not_checked: list[SourceName], stuck: SourceName | None) -> TickRecord:
         finished_at = self.clock()
         if stuck is not None:
-            detail = f"the agent for {stuck} did not stop; no later source ran"
+            detail = f"a process for {stuck} did not stop; no later source ran"
             return TickRecord(started_at, finished_at, TickOutcome.FAILED, detail)
         if not_checked:
             detail = f"not checked: {', '.join(not_checked)}"
@@ -214,7 +214,11 @@ class Tick:
     def collect(self, spec: SourceSpec, source: SourceConfig, persona: str | None, now: datetime) -> SourceReport:
         ctx = context_for(spec, source, self.cfg, self.ledger, now)
         if source.agent is None:
-            return collect_code_source(ctx, self.code_source_for(spec), self.clock)
+            try:
+                code_source = self.code_source_for(spec)
+            except Exception as error:
+                return Failed(self.clock(), FailReason.OTHER, one_line(f"{type(error).__name__}: {error}"))
+            return collect_code_source(ctx, code_source, self.clock)
         if persona is not None:
             return Failed(self.clock(), FailReason.PERSONA_MISSING, one_line(persona))
         if (over_limit := self.monthly_limit_reached(now)) is not None:

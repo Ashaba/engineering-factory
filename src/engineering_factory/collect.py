@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from string import Template
 
-from engineering_factory.agents.base import Agent, AgentJob, AgentUnavailable, RunOutcome
+from engineering_factory.agents.base import Agent, AgentJob, AgentUnavailable, ProcessNotStopped, RunOutcome
 from engineering_factory.config import AgentConfig, MachineConfig, SourceConfig
 from engineering_factory.ledger import Ledger, LedgerItem, SourceStatus
 from engineering_factory.paths import new_run_dir
@@ -117,6 +117,8 @@ def collect_agent_source(
 def collect_code_source(ctx: CollectContext, source: CodeSource, clock: Callable[[], datetime]) -> SourceReport:
     try:
         report = source.collect(ctx)
+    except ProcessNotStopped:
+        raise
     except Exception as error:
         return Failed(clock(), FailReason.OTHER, one_line(f"{type(error).__name__}: {error}"))
 

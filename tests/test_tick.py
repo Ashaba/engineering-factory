@@ -540,6 +540,40 @@ def test_corrupt_ledger_recorded_as_failed(machine: Machine) -> None:
     assert machine.code.calls == 0
 
 
+def test_process_not_stopped_in_a_code_source_stops_the_tick(machine: Machine) -> None:
+    machine.verify_slack()
+    machine.code.error = ProcessNotStopped("gh still running")
+    record = machine.tick()
+
+    assert record is not None
+    assert record.outcome is TickOutcome.FAILED
+    assert record.detail == "a process for github did not stop; no later source ran"
+    assert machine.agent.jobs == []
+    assert machine.ledger().status(GITHUB) is None
+
+
+def test_a_code_source_that_fails_to_load_fails_only_itself(machine: Machine) -> None:
+    machine.verify_slack()
+
+    def broken(_spec: SourceSpec) -> FakeCodeSource:
+        raise ModuleNotFoundError("No module named 'engineering_factory.sources.github.source'")
+
+    record = run_tick(machine.paths, clock_at(NOW), lambda _cfg: machine.agent, broken)
+
+    assert record is not None
+    assert record.outcome is TickOutcome.PARTIAL
+    assert record.detail == "not checked: github"
+    github = machine.ledger().status(GITHUB)
+    assert github is not None and github.last_failure is not None
+    assert github.last_failure.reason is FailReason.OTHER
+    assert github.last_failure.detail == (
+        "ModuleNotFoundError: No module named 'engineering_factory.sources.github.source'"
+    )
+    assert len(machine.agent.collects()) == 1
+    slack = machine.ledger().status(SLACK)
+    assert slack is not None and slack.last_failure is None
+
+
 def test_unexpected_exception_is_recorded_then_raised(machine: Machine) -> None:
     def broken(_cfg: AgentConfig) -> FakeAgent:
         raise RuntimeError("adapter exploded")
@@ -553,22 +587,18 @@ def test_unexpected_exception_is_recorded_then_raised(machine: Machine) -> None:
     assert record.detail == "RuntimeError: adapter exploded"
 
 
-def test_unexpected_exception_keeps_the_spend_and_ledger_of_earlier_sources(tmp_path: Path) -> None:
-    machine = make_machine(tmp_path, order=("slack", "github"))
-    machine.verify_slack()
+def test_unexpected_exception_keeps_the_spend_and_ledger_of_earlier_work(machine: Machine) -> None:
+    machine.agent.run_error_for_collect = RuntimeError("the adapter broke")
 
-    def broken(_spec: SourceSpec) -> FakeCodeSource:
-        raise RuntimeError("cannot load the code source")
+    with pytest.raises(RuntimeError, match="the adapter broke"):
+        machine.tick()
 
-    with pytest.raises(RuntimeError, match="cannot load the code source"):
-        run_tick(machine.paths, clock_at(NOW), lambda _cfg: machine.agent, broken)
-
-    assert machine.spend().month(NOW, CHICAGO).known_usd == pytest.approx(0.12)
-    assert {item.key for item in machine.ledger().items()} == {"slack:C0000000000:1"}
+    assert machine.spend().month(NOW, CHICAGO).known_usd == pytest.approx(0.05)
+    assert {item.key for item in machine.ledger().items()} == {"github:o/r#1"}
     record = load_tick(machine.paths.tick_file)
     assert record is not None
     assert record.outcome is TickOutcome.FAILED
-    assert record.detail == "RuntimeError: cannot load the code source"
+    assert record.detail == "RuntimeError: the adapter broke"
 
 
 def test_a_failing_save_propagates_and_the_tick_is_still_recorded(

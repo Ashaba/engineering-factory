@@ -430,3 +430,8 @@ def test_code_source_exception_is_failed(tmp_path: Path) -> None:
 def test_code_source_base_exception_is_not_caught(tmp_path: Path) -> None:
     with pytest.raises(KeyboardInterrupt):
         collect_code_source(make_ctx(tmp_path), FakeCodeSource(error=KeyboardInterrupt()), clock)
+
+
+def test_code_source_process_not_stopped_propagates(tmp_path: Path) -> None:
+    with pytest.raises(ProcessNotStopped):
+        collect_code_source(make_ctx(tmp_path), FakeCodeSource(error=ProcessNotStopped("gh still running")), clock)
