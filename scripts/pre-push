@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Link into .git/hooks/pre-push: ln -s ../../scripts/pre-push .git/hooks/pre-push
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+scripts/scrub-check.sh
+uv run pytest -q

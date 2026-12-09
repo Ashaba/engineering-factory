@@ -1,0 +1,39 @@
+[project]
+name = "engineering-factory"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["jinja2", "tomlkit"]
+
+[project.scripts]
+engineering-factory = "engineering_factory.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "ruff", "pyright"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/engineering_factory"]
+include = [
+  "src/engineering_factory/**/*.py",
+  "src/engineering_factory/**/*.toml",
+  "src/engineering_factory/**/*.md",
+  "src/engineering_factory/**/*.json",
+  "src/engineering_factory/**/*.j2",
+]
+
+[tool.pyright]
+include = ["src"]
+typeCheckingMode = "strict"
+reportMatchNotExhaustive = "error"
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
