@@ -1,8 +1,12 @@
 import argparse
+import errno
 import sys
 from collections.abc import Sequence
 
+from engineering_factory.config import ConfigError, load_config
+from engineering_factory.page.server import make_server
 from engineering_factory.paths import FactoryPaths
+from engineering_factory.sources import SourceError, load_sources
 from engineering_factory.tick import TickOutcome, run_tick
 
 
@@ -10,10 +14,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="engineering-factory")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("tick", help="check every source that is due and save the results")
+    commands.add_parser("serve", help="show the status page on 127.0.0.1")
     args = parser.parse_args(argv)
     match args.command:
         case "tick":
             return tick()
+        case "serve":
+            return serve()
         case _:
             parser.error(f"unknown command {args.command!r}")
 
@@ -30,3 +37,26 @@ def tick() -> int:
             return 0
         case TickOutcome.FAILED:
             return 1
+
+
+def serve() -> int:
+    paths = FactoryPaths.from_env()
+    try:
+        port = load_config(paths.machine_toml, load_sources()).page_port
+    except (ConfigError, SourceError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    try:
+        server = make_server(paths, port)
+    except OSError as error:
+        if error.errno != errno.EADDRINUSE:
+            raise
+        print(f"port {port} is in use", file=sys.stderr)
+        return 1
+    with server:
+        print(f"serving http://127.0.0.1:{port}/", file=sys.stderr)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+    return 0
