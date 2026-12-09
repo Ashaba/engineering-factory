@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -63,8 +64,12 @@ def devin_persona_problem(run: RunFunction) -> str | None:
     if result.timed_out or result.returncode != 0:
         raise AgentUnavailable(f"cannot list Devin rules: {' '.join((result.stdout + result.stderr).split())}")
     rules = [f"{DEVIN_RULE_PREFIX}{Path(relative).stem}" for relative in PERSONA_FILES]
-    missing = [rule for rule in rules if rule not in result.stdout]
+    missing = [rule for rule in rules if not lists_rule(result.stdout, rule)]
     return f"devin rules list does not show {', '.join(missing)}" if missing else None
+
+
+def lists_rule(listing: str, rule: str) -> bool:
+    return re.search(rf"(?<![\w-]){re.escape(rule)}(?![\w-])", listing) is not None
 
 
 def onboard(

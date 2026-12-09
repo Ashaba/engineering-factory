@@ -424,6 +424,32 @@ def test_persona_installed_devin_names_the_missing_rule(tmp_path: Path) -> None:
     assert "engineering-persona-beliefs" not in problem
 
 
+@pytest.mark.parametrize(
+    "listed",
+    [
+        "engineering-persona-voice-draft",
+        "old-engineering-persona-voice",
+        "engineering-persona-voice_v2",
+        "engineering-persona-voice2",
+    ],
+)
+def test_persona_installed_devin_does_not_count_a_longer_rule_name(tmp_path: Path, listed: str) -> None:
+    run = ScriptedRun({"devin": finished(f"engineering-persona-beliefs  always-on\n{listed}  always-on\n")})
+
+    problem = persona_installed(AgentName.DEVIN, tmp_path, run)
+
+    assert problem is not None
+    assert "engineering-persona-voice" in problem
+
+
+def test_persona_installed_devin_finds_a_rule_name_beside_other_text(tmp_path: Path) -> None:
+    listing = (
+        "* engineering-persona-beliefs (always-on)\nengineering-persona-voice-draft\n[engineering-persona-voice]\n"
+    )
+
+    assert persona_installed(AgentName.DEVIN, tmp_path, ScriptedRun({"devin": finished(listing)})) is None
+
+
 def test_persona_installed_devin_cannot_list_rules(tmp_path: Path) -> None:
     with pytest.raises(AgentUnavailable, match="rules"):
         persona_installed(AgentName.DEVIN, tmp_path, ScriptedRun({"devin": finished("", returncode=2, stderr="boom")}))
