@@ -26,6 +26,7 @@ include = [
 
 [tool.pyright]
 include = ["src"]
+extraPaths = ["src", "tests"]
 typeCheckingMode = "strict"
 reportMatchNotExhaustive = "error"
 
