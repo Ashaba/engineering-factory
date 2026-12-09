@@ -198,7 +198,8 @@ What you see:
 - A side rail with each source's last check, the last tick, and this month's spend.
 
 An item you answer disappears when a check sees the answer. An item with no new activity for 5 working days moves to
-"No reply seen" for 7 days, and is removed 14 days after it moved there. New activity brings it back.
+"No reply seen" for 7 days. It is removed once it is closed and no check has reported it for 14 days. A source
+that keeps reporting a quiet item keeps it in the ledger, so it does not come back as new. New activity brings it back.
 
 If the port is in use, `serve` says so and exits. If the config or state cannot be read, the page says why. It
 never shows an empty list in place of an error.

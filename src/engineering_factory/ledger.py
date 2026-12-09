@@ -166,7 +166,9 @@ def resolved_item(source: SourceName, reported: Item, known: LedgerItem, now: da
 
 
 def is_prunable(item: LedgerItem, now: datetime) -> bool:
-    return item.closed_at is not None and now - item.closed_at > PRUNE_AFTER
+    if item.closed_at is None:
+        return False
+    return now - max(item.closed_at, item.last_checked_at) > PRUNE_AFTER
 
 
 def stored_utc(moment: datetime) -> str:

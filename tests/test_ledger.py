@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -6,7 +7,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from engineering_factory.ledger import Ledger, LedgerItem
+from engineering_factory.ledger import AGED_OUT_SHOWN, Ledger, LedgerItem
+from engineering_factory.page.view import is_shown
 from engineering_factory.report import Checked, Failed, Item
 from engineering_factory.store import StateError
 from engineering_factory.types import AgentName, FailReason, ItemKind, ItemState, ReportedState, SourceName
@@ -255,7 +257,7 @@ def test_failed_report_before_any_success_has_no_last_ok(tmp_path: Path) -> None
     assert status.agent is None
 
 
-def test_prune_drops_closed_after_14_days_only(tmp_path: Path) -> None:
+def test_prune_drops_closed_items_unreported_for_14_days_only(tmp_path: Path) -> None:
     day = timedelta(days=1)
     items = [
         stored("slack:C0000000000:1.1", ItemState.RESOLVED, closed_at=NOW - 15 * day),
@@ -264,13 +266,48 @@ def test_prune_drops_closed_after_14_days_only(tmp_path: Path) -> None:
         stored("slack:C0000000000:4.4", ItemState.AGED_OUT, closed_at=NOW - 3 * day),
         stored("slack:C0000000000:5.5", ItemState.OPEN, last_activity_at=NOW - 60 * day),
     ]
-    ledger = ledger_with(tmp_path, *items)
+    ledger = ledger_with(tmp_path, *(replace(item, last_checked_at=NOW - 15 * day) for item in items))
     ledger.prune(NOW)
     assert [item.key for item in ledger.items()] == [
         "slack:C0000000000:3.3",
         "slack:C0000000000:4.4",
         "slack:C0000000000:5.5",
     ]
+
+
+def test_closed_item_the_source_still_reports_is_not_pruned(tmp_path: Path) -> None:
+    day = timedelta(days=1)
+    ledger = ledger_with(tmp_path, stored(state=ItemState.AGED_OUT, closed_at=NOW - 15 * day))
+    ledger.apply(SLACK, checked(reported()), AgentName.CLAUDE_CODE, NOW)
+    ledger.prune(NOW)
+    assert [item.key for item in ledger.items()] == ["slack:C0000000000:1.1"]
+
+
+def test_resolved_item_the_source_stopped_reporting_is_pruned(tmp_path: Path) -> None:
+    day = timedelta(days=1)
+    resolved = stored(state=ItemState.RESOLVED, closed_at=NOW - 20 * day)
+    ledger = ledger_with(tmp_path, replace(resolved, last_checked_at=NOW - 15 * day))
+    ledger.prune(NOW)
+    assert ledger.items() == []
+
+
+def test_a_stale_item_reported_every_tick_stays_one_aged_out_item(tmp_path: Path) -> None:
+    ledger = ledger_with(tmp_path)
+    aged_out_at: datetime | None = None
+    for days_later in range(30):
+        now = NOW + timedelta(days=days_later)
+        ledger.apply(SLACK, checked(reported()), AgentName.CLAUDE_CODE, now)
+        ledger.age_out(now, CHI, WEEKDAYS)
+        ledger.prune(now)
+        item = only_item(ledger)
+        if item.state is ItemState.AGED_OUT and aged_out_at is None:
+            aged_out_at = item.closed_at
+    item = only_item(ledger)
+    assert item.state is ItemState.AGED_OUT
+    assert aged_out_at is not None
+    assert item.closed_at == aged_out_at
+    assert NOW + timedelta(days=29) - aged_out_at > AGED_OUT_SHOWN
+    assert not is_shown(item, NOW + timedelta(days=29))
 
 
 def test_save_and_load_roundtrip(tmp_path: Path) -> None:
