@@ -199,6 +199,13 @@ def test_long_link_rejects() -> None:
     reject(with_item(link="https://team.slack.com/" + "a" * 2000), "link")
 
 
+def test_slack_webhook_link_rejects() -> None:
+    reject(
+        with_item(link="https://hooks.slack.com/services/T0000/B0000/abcdefghijkl"),
+        "link looks like it holds a credential (slack webhook)",
+    )
+
+
 def test_null_link_passes() -> None:
     assert accepted(with_item(link=None))
 

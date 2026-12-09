@@ -25,6 +25,8 @@ HOSTNAME = re.compile(r"[a-z0-9.-]+")
 URL_CHARACTERS = re.compile(r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+")
 SHOWN_LIMIT = 40
 PLACE_FORBIDDEN = ("://", "www.", "@")
+SLACK_WEBHOOK_HOST = "hooks.slack.com"
+SLACK_WEBHOOK_PATH = "/services/"
 
 COMMON_KEYS = frozenset({"schema", "status", "checked_at"})
 CHECKED_KEYS = COMMON_KEYS | {"items"}
@@ -276,6 +278,8 @@ def check_link(link: str, link_hosts: tuple[str, ...], field: str) -> None:
         raise InvalidReport(f"{field} has no valid host")
     if not any(host == allowed or host.endswith("." + allowed) for allowed in link_hosts):
         raise InvalidReport(f"{field} host '{shown(host)}' is not one of: {', '.join(link_hosts)}")
+    if host == SLACK_WEBHOOK_HOST and parts.path.startswith(SLACK_WEBHOOK_PATH):
+        raise InvalidReport(f"{field} looks like it holds a credential (slack webhook)")
 
 
 def check_time(value: datetime, field: str, returned_at: datetime) -> None:
