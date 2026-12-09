@@ -104,16 +104,19 @@ guesses and must be checked against a real export on a Devin machine.
   boolean, and `content`, text.
 
 `is_error` only says a call failed. It cannot tell a refusal from another failure, such as bad arguments or a
-server error. So the adapter also reads the result text and counts it as a refusal when it contains "denied",
-"not allowed" or "permission", in any case. That wording is a guess.
+server error. A server can also answer with its own "permission denied" after the call was allowed, and then the
+allow list was never tested. So the adapter reads the result text and counts a refusal only when the text
+contains "denied", "not allowed" or "permission", in any case, and also names the probe tool by its full name.
+Both the wording and the tool name in the text are guesses.
 
 The adapter reports, for a run that finished:
 - "went through" only when a call to the probe tool has results and every result has `is_error` set to `false`;
 - "refused" only when every call to the probe tool has results and every result has `is_error` set to `true`
-  and denial wording in its text;
+  and denial wording that names the probe tool in its text;
 - "unknown" for everything else: no file, a file that does not parse, a shape that differs from the above, two
   calls with the same id, no call to the probe tool, a call with no result, results for one call that disagree
-  or cannot be read, or an error with no denial wording.
+  or cannot be read, a result that does not name its call, or an error without denial wording that names the probe
+  tool.
 
 A run that timed out or failed is "unknown", because its export may be partial. Any export left from an earlier
 run is deleted before the run starts.
@@ -129,7 +132,8 @@ the safe direction. Update the reader and the fake export in the tests together.
 2. `devin -p ... --export <path>` writes the file in print mode, including when a tool call is refused.
 3. The real field names for a tool call, its result, and a refusal. Fix the reader if they differ.
 4. How a refusal shows in the export: whether a flag marks it apart from other failures, and the wording of its
-   text. Replace the denial-wording guess with what Devin writes.
+   text, and whether that text names the tool. A refusal must name the tool, so that a server's own "permission
+   denied" is not read as a refusal. Replace the guess with what Devin writes.
 5. A tool that is on the allow list's server but not in the allow list is refused in print mode, not prompted.
 6. What `Exec(*)`, `Fetch(*)` and `Write(**)` block, and whether MCP servers from other tools' settings load.
 

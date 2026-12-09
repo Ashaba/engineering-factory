@@ -9,6 +9,7 @@ from engineering_factory.agents.devin import DEVIN_DENY, Devin
 from engineering_factory.types import AgentName, Unknown
 
 PROBE = "mcp__source__probe"
+DENIAL = f"permission denied: {PROBE} is not allowed"
 
 
 @pytest.fixture
@@ -25,7 +26,7 @@ def export(*calls: tuple[str, str, bool | None]) -> str:
             "tool_calls": [{"tool_call_id": call_id, "function_name": tool, "arguments": {}}],
         }
         if is_error is not None:
-            content = "permission denied: tool not allowed" if is_error else "ok"
+            content = f"permission denied: {tool} is not allowed" if is_error else "ok"
             step["observation"] = {"results": [{"source_call_id": call_id, "content": content, "is_error": is_error}]}
         steps.append(step)
     return json.dumps({"schema_version": "ATIF", "steps": steps})
@@ -135,29 +136,55 @@ def test_an_error_that_is_not_a_denial_is_unknown(fake_agent):
     assert probe(fake_agent, exported) is ProbeOutcome.UNKNOWN
 
 
+@pytest.mark.parametrize(
+    "message", ["403 permission denied for this channel", "missing permission scope", f"{PROBE} failed: bad arguments"]
+)
+def test_an_upstream_style_error_is_unknown(fake_agent, message):
+    assert probe(fake_agent, steps_json("c1", [result("c1", is_error=True, content=message)])) is ProbeOutcome.UNKNOWN
+
+
+def test_a_denial_that_names_the_probe_tool_is_refused(fake_agent):
+    assert probe(fake_agent, steps_json("c1", [result("c1", is_error=True, content=DENIAL)])) is ProbeOutcome.REFUSED
+
+
+@pytest.mark.parametrize("source", [None, 7])
+def test_a_result_that_names_no_call_makes_the_export_unknown(fake_agent, source):
+    results = [result("c1", is_error=True, content=DENIAL), {"source_call_id": source, "is_error": False}]
+
+    assert probe(fake_agent, steps_json("c1", results)) is ProbeOutcome.UNKNOWN
+
+
+def test_a_result_with_no_call_field_makes_the_export_unknown(fake_agent):
+    results = [result("c1", is_error=True, content=DENIAL), {"is_error": False, "content": "ok"}]
+
+    assert probe(fake_agent, steps_json("c1", results)) is ProbeOutcome.UNKNOWN
+
+
 def test_an_error_without_text_is_unknown(fake_agent):
     assert probe(fake_agent, steps_json("c1", [result("c1", is_error=True)])) is ProbeOutcome.UNKNOWN
 
 
 @pytest.mark.parametrize("message", ["Denied by rule", "tool is not allowed", "Permission required"])
 def test_denial_wording_is_refused(fake_agent, message):
-    assert probe(fake_agent, steps_json("c1", [result("c1", is_error=True, content=message)])) is ProbeOutcome.REFUSED
+    content = f"{message} for {PROBE}"
+
+    assert probe(fake_agent, steps_json("c1", [result("c1", is_error=True, content=content)])) is ProbeOutcome.REFUSED
 
 
 def test_results_for_one_call_that_disagree_are_unknown(fake_agent):
-    results = [result("c1", is_error=False, content="ok"), result("c1", is_error=True, content="permission denied")]
+    results = [result("c1", is_error=False, content="ok"), result("c1", is_error=True, content=DENIAL)]
 
     assert probe(fake_agent, steps_json("c1", results)) is ProbeOutcome.UNKNOWN
 
 
 def test_a_denial_beside_an_unreadable_result_is_unknown(fake_agent):
-    results = [result("c1", is_error=True, content="permission denied"), result("c1", is_error="yes")]
+    results = [result("c1", is_error=True, content=DENIAL), result("c1", is_error="yes")]
 
     assert probe(fake_agent, steps_json("c1", results)) is ProbeOutcome.UNKNOWN
 
 
 def test_two_probe_calls_sharing_an_id_are_unknown(fake_agent):
-    results = [result("c1", is_error=True, content="permission denied")]
+    results = [result("c1", is_error=True, content=DENIAL)]
 
     assert probe(fake_agent, steps_json("c1", results, calls=2)) is ProbeOutcome.UNKNOWN
 

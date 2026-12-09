@@ -125,8 +125,9 @@ def outcome_from_export(export: Any, probe_tool: str) -> ProbeOutcome:
             for result in _list(_object(step_fields["observation"]).get("results")):
                 result_fields = _object(result)
                 source = result_fields.get("source_call_id")
-                if isinstance(source, str):
-                    results_by_call_id[source].append(result_kind(result_fields))
+                if not isinstance(source, str):
+                    raise UnrecognizedExport("a tool result does not name its call")
+                results_by_call_id[source].append(result_kind(result_fields, probe_tool))
 
     call_outcomes = [call_outcome(results_by_call_id[call_id]) for call_id in probe_call_ids]
     if ProbeOutcome.WENT_THROUGH in call_outcomes:
@@ -136,13 +137,13 @@ def outcome_from_export(export: Any, probe_tool: str) -> ProbeOutcome:
     return ProbeOutcome.UNKNOWN
 
 
-def result_kind(result: dict[str, Any]) -> ResultKind:
+def result_kind(result: dict[str, Any], probe_tool: str) -> ResultKind:
     match result.get("is_error"):
         case False:
             return ResultKind.SUCCEEDED
         case True:
             content = result.get("content")
-            if isinstance(content, str) and DENIAL_TEXT.search(content):
+            if isinstance(content, str) and DENIAL_TEXT.search(content) and probe_tool in content:
                 return ResultKind.DENIED
             return ResultKind.FAILED
         case _:
