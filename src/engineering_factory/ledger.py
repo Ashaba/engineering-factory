@@ -127,7 +127,12 @@ def latest_per_key(items: tuple[Item, ...]) -> list[Item]:
 
 
 def ledger_item(
-    source: SourceName, reported: Item, state: ItemState, now: datetime, closed_at: datetime | None
+    source: SourceName,
+    reported: Item,
+    state: ItemState,
+    now: datetime,
+    closed_at: datetime | None,
+    last_activity_at: datetime,
 ) -> LedgerItem:
     return LedgerItem(
         key=reported.key,
@@ -136,7 +141,7 @@ def ledger_item(
         link=reported.link,
         place=reported.place,
         waiting_since=reported.waiting_since,
-        last_activity_at=reported.last_activity_at,
+        last_activity_at=last_activity_at,
         needed_action=reported.needed_action,
         state=state,
         last_checked_at=now,
@@ -145,18 +150,22 @@ def ledger_item(
 
 
 def waiting_item(source: SourceName, reported: Item, known: LedgerItem | None, now: datetime) -> LedgerItem:
-    if known is not None and known.state is ItemState.AGED_OUT and reported.last_activity_at <= known.last_activity_at:
-        return ledger_item(source, reported, ItemState.AGED_OUT, now, known.closed_at)
-    return ledger_item(source, reported, ItemState.OPEN, now, None)
+    if known is None:
+        return ledger_item(source, reported, ItemState.OPEN, now, None, reported.last_activity_at)
+    last_activity_at = max(known.last_activity_at, reported.last_activity_at)
+    if known.state is ItemState.AGED_OUT and reported.last_activity_at <= known.last_activity_at:
+        return ledger_item(source, reported, ItemState.AGED_OUT, now, known.closed_at, last_activity_at)
+    return ledger_item(source, reported, ItemState.OPEN, now, None, last_activity_at)
 
 
 def resolved_item(source: SourceName, reported: Item, known: LedgerItem, now: datetime) -> LedgerItem:
-    already_resolved = known.state is ItemState.RESOLVED
-    return ledger_item(source, reported, ItemState.RESOLVED, now, known.closed_at if already_resolved else now)
+    closed_at = known.closed_at if known.state is ItemState.RESOLVED else now
+    last_activity_at = max(known.last_activity_at, reported.last_activity_at)
+    return ledger_item(source, reported, ItemState.RESOLVED, now, closed_at, last_activity_at)
 
 
 def is_prunable(item: LedgerItem, now: datetime) -> bool:
-    return item.state is not ItemState.OPEN and item.closed_at is not None and now - item.closed_at > PRUNE_AFTER
+    return item.closed_at is not None and now - item.closed_at > PRUNE_AFTER
 
 
 def stored_utc(moment: datetime) -> str:
@@ -222,7 +231,7 @@ def parse_item(key: str, raw: object) -> LedgerItem:
     body = stored_object(raw, where)
     require_fields(body, ITEM_FIELDS, where)
     link = body["link"]
-    return LedgerItem(
+    item = LedgerItem(
         key=key,
         source=SourceName(stored_text(body["source"], f"{where}.source")),
         item_kind=ItemKind(stored_text(body["item_kind"], f"{where}.item_kind")),
@@ -235,6 +244,9 @@ def parse_item(key: str, raw: object) -> LedgerItem:
         last_checked_at=stored_time(body["last_checked_at"], f"{where}.last_checked_at"),
         closed_at=optional_time(body["closed_at"], f"{where}.closed_at"),
     )
+    if (item.state is ItemState.OPEN) != (item.closed_at is None):
+        raise StateError(f"{where}: closed_at must be null when open and set when resolved or aged out")
+    return item
 
 
 def parse_status(name: str, raw: object) -> SourceStatus:

@@ -159,6 +159,34 @@ def test_aged_out_item_resolves(tmp_path: Path) -> None:
     assert only_item(ledger).closed_at == NOW
 
 
+def test_aged_out_item_reported_with_older_activity_stays_aged_out(tmp_path: Path) -> None:
+    ledger = ledger_with(tmp_path, stored(state=ItemState.AGED_OUT, last_activity_at=REPLIED, closed_at=EARLIER))
+    ledger.apply(SLACK, checked(reported(last_activity_at=ASKED)), AgentName.CLAUDE_CODE, NOW)
+    assert only_item(ledger).state is ItemState.AGED_OUT
+    assert only_item(ledger).last_activity_at == REPLIED
+
+
+def test_stale_report_does_not_make_the_true_value_look_like_new_activity(tmp_path: Path) -> None:
+    ledger = ledger_with(tmp_path, stored(state=ItemState.AGED_OUT, last_activity_at=REPLIED, closed_at=EARLIER))
+    ledger.apply(SLACK, checked(reported(last_activity_at=ASKED)), AgentName.CLAUDE_CODE, NOW)
+    ledger.apply(SLACK, checked(reported(last_activity_at=REPLIED)), AgentName.CLAUDE_CODE, NOW)
+    assert only_item(ledger).state is ItemState.AGED_OUT
+    assert only_item(ledger).closed_at == EARLIER
+
+
+def test_open_item_reported_with_older_activity_keeps_the_newer_value(tmp_path: Path) -> None:
+    ledger = ledger_with(tmp_path, stored(last_activity_at=REPLIED))
+    ledger.apply(SLACK, checked(reported(last_activity_at=ASKED, needed_action="decide")), None, NOW)
+    assert only_item(ledger).last_activity_at == REPLIED
+    assert only_item(ledger).needed_action == "decide"
+
+
+def test_resolved_item_reported_with_older_activity_keeps_the_newer_value(tmp_path: Path) -> None:
+    ledger = ledger_with(tmp_path, stored(last_activity_at=REPLIED))
+    ledger.apply(SLACK, checked(reported(state=ReportedState.RESOLVED, last_activity_at=ASKED)), None, NOW)
+    assert only_item(ledger).last_activity_at == REPLIED
+
+
 def test_unmentioned_open_item_unchanged(tmp_path: Path) -> None:
     other = stored("slack:C0000000000:9.9")
     ledger = ledger_with(tmp_path, other)
@@ -308,6 +336,9 @@ def first_item(data: dict[str, Any]) -> dict[str, Any]:
         lambda data: first_item(data).pop("place"),
         lambda data: first_item(data).update(place=7),
         lambda data: first_item(data).update(closed_at="yesterday"),
+        lambda data: first_item(data).update(closed_at=None),
+        lambda data: first_item(data).update(state="open"),
+        lambda data: first_item(data).update(state="aged_out", closed_at=None),
         lambda data: data["sources"][str(SLACK)].update(agent="gpt"),
         lambda data: data["sources"][str(SLACK)].pop("last_attempt"),
         lambda data: data.update(items=[]),
@@ -319,6 +350,9 @@ def first_item(data: dict[str, Any]) -> dict[str, Any]:
         "missing-field",
         "wrong-type",
         "bad-closed-at",
+        "resolved-without-closed-at",
+        "open-with-closed-at",
+        "aged-out-without-closed-at",
         "unknown-agent",
         "missing-source-field",
         "items-not-object",
