@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from urllib.parse import urlsplit
 
-from engineering_factory.secrets import credential_kind
+from engineering_factory.secrets import credential_kind, redact_credentials
 from engineering_factory.types import AGENT_REASONS, FailReason, ItemKind, ReportedState, ReportStatus
 
 SCHEMA_VERSION = 1
@@ -78,16 +78,13 @@ def is_printable(text: str) -> bool:
 
 
 def shown(agent_text: str) -> str:
-    """Make text from an agent safe to repeat in a message the page shows."""
-    if (kind := credential_kind(agent_text)) is not None:
-        return f"<{kind}>"
     return one_line(agent_text, SHOWN_LIMIT)
 
 
 def one_line(text: str, limit: int = 200) -> str:
     collapsed = " ".join(text.split())
-    printable = "".join(char for char in collapsed if is_printable(char))
-    return printable.replace(EM_DASH, "-")[:limit].rstrip()
+    printable = "".join(char for char in collapsed if is_printable(char)).replace(EM_DASH, "-")
+    return redact_credentials(printable)[:limit].rstrip()
 
 
 def parse_report(text: str, rules: ReportRules, returned_at: datetime) -> SourceReport:

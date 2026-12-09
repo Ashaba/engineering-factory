@@ -1,6 +1,6 @@
 import pytest
 
-from engineering_factory.secrets import credential_kind
+from engineering_factory.secrets import credential_kind, redact_credentials
 
 
 @pytest.mark.parametrize(
@@ -31,3 +31,12 @@ def test_finds_credential(sample: str, kind: str) -> None:
 )
 def test_ordinary_prose_has_no_credential(prose: str) -> None:
     assert credential_kind(prose) is None
+
+
+def test_redact_replaces_each_credential_with_its_kind() -> None:
+    text = "a ghp_" + "a" * 36 + " b xoxb-" + "1" * 12
+    assert redact_credentials(text) == "a <github token> b <slack token>"
+
+
+def test_redact_leaves_prose_alone() -> None:
+    assert redact_credentials("nothing to hide") == "nothing to hide"

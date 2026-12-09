@@ -412,3 +412,26 @@ def test_malformed_link_rejects(link: str) -> None:
 
 def test_bare_host_link_passes() -> None:
     assert accepted(with_item(link="https://slack.com"))
+
+
+def test_credential_hidden_by_a_zero_width_character_is_redacted() -> None:
+    assert_safe_to_show(message_for(with_item(**{"ghp_\u200b" + "a" * 36: "x"})))
+
+
+def test_credential_hidden_by_an_em_dash_is_redacted() -> None:
+    assert_safe_to_show(message_for(with_item(**{"xoxb\u2014" + "1" * 12: "x"})))
+
+
+def test_one_line_redacts_a_token_that_truncation_would_leave_whole() -> None:
+    result = one_line("ghp_" + "a" * 36, limit=40)
+    assert credential_kind(result) is None
+    assert "aaaa" not in result
+
+
+def test_one_line_does_not_leave_part_of_a_token_at_the_cut() -> None:
+    assert "aaaa" not in one_line("x" * 10 + "ghp_" + "a" * 36, limit=25)
+
+
+def test_one_line_redacts_a_token_in_exception_text() -> None:
+    text = "gh: HTTP 401 for token ghp_" + "a" * 36 + "\n  retry later"
+    assert one_line(text) == "gh: HTTP 401 for token <github token> retry later"

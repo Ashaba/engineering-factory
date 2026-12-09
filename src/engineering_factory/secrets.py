@@ -12,3 +12,9 @@ CREDENTIAL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 def credential_kind(text: str) -> str | None:
     return next((kind for kind, pattern in CREDENTIAL_PATTERNS if pattern.search(text)), None)
+
+
+def redact_credentials(text: str) -> str:
+    for kind, pattern in CREDENTIAL_PATTERNS:
+        text = pattern.sub(f"<{kind}>", text)
+    return text
