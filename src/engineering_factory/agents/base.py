@@ -1,3 +1,4 @@
+import json
 import os
 import signal
 import subprocess
@@ -6,11 +7,12 @@ from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol, cast
 
 from engineering_factory.types import AgentName, Cost
 
 KILL_GRACE = timedelta(seconds=5)
+MISSING_FILE = b"<missing>"
 
 
 class RunOutcome(StrEnum):
@@ -138,3 +140,24 @@ def _signal_group(process: subprocess.Popen[bytes], sig: signal.Signals) -> None
 
 def _decode(data: bytes | None) -> str:
     return (data or b"").decode("utf-8", errors="replace")
+
+
+def read_or_marker(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return MISSING_FILE
+
+
+def mcp_servers_bytes(path: Path) -> bytes:
+    raw = read_or_marker(path)
+    if raw == MISSING_FILE:
+        return raw
+    try:
+        parsed: Any = json.loads(raw)
+    except (ValueError, RecursionError):
+        return raw
+    if not isinstance(parsed, dict):
+        return raw
+    servers = cast(dict[str, Any], parsed).get("mcpServers")
+    return json.dumps(servers, sort_keys=True, separators=(",", ":")).encode()

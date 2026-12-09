@@ -11,7 +11,7 @@ from fakes import install_fake
 
 from engineering_factory import agents
 from engineering_factory.agents import ADAPTERS, agent_for, default_agent_config
-from engineering_factory.agents.base import AgentUnavailable, ProcessNotStopped, run_contained
+from engineering_factory.agents.base import AgentUnavailable, ProcessNotStopped, mcp_servers_bytes, run_contained
 from engineering_factory.config import AgentConfig
 from engineering_factory.types import AgentName
 
@@ -186,3 +186,10 @@ def test_agent_for_unregistered_agent_names_it(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(agents, "ADAPTERS", {})
     with pytest.raises(AgentUnavailable, match="devin"):
         agent_for(default_agent_config(AgentName.DEVIN))
+
+
+def test_mcp_servers_bytes_returns_raw_bytes_for_nesting_too_deep_to_parse(tmp_path):
+    config = tmp_path / "config.json"
+    config.write_text("[" * 100000)
+
+    assert mcp_servers_bytes(config) == b"[" * 100000

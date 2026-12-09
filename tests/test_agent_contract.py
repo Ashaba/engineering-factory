@@ -57,7 +57,5 @@ def test_runs_in_run_dir(name, fake_agent):
 
 
 def test_registered(name):
-    if name not in ADAPTERS:
-        pytest.skip(f"no adapter registered for {name}")
-
+    assert name in ADAPTERS
     assert agent_for(default_agent_config(name)).name is name

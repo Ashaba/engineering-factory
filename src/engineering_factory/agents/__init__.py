@@ -2,11 +2,13 @@ from collections.abc import Callable
 
 from engineering_factory.agents.base import Agent, AgentUnavailable
 from engineering_factory.agents.claude_code import ClaudeCode
+from engineering_factory.agents.devin import Devin
 from engineering_factory.config import AgentConfig
 from engineering_factory.types import AgentName
 
 ADAPTERS: dict[AgentName, Callable[[AgentConfig], Agent]] = {
     AgentName.CLAUDE_CODE: lambda _config: ClaudeCode(),
+    AgentName.DEVIN: lambda _config: Devin(),
 }
 
 

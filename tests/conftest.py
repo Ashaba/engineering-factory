@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 from fakes import install_fake
 
-from engineering_factory.agents import ADAPTERS
 from engineering_factory.agents.base import Agent, AgentJob, RunFunction, run_contained
 from engineering_factory.agents.claude_code import ClaudeCode
+from engineering_factory.agents.devin import Devin
 from engineering_factory.types import AgentName
 
 FAKES_DIR = Path(__file__).parent / "fakes"
@@ -48,7 +48,7 @@ class FakeAgent:
                 body = {"type": "result", "is_error": False, "result": final_text, "total_cost_usd": 0.12}
                 self.reply(json.dumps(body))
             case AgentName.DEVIN:
-                pytest.skip("the devin fake arrives with its adapter")
+                self.reply(final_text)
 
     def recorded_argv(self) -> list[str]:
         return (self.record_dir / "argv").read_text().removesuffix("\0").split("\0")
@@ -62,7 +62,8 @@ class FakeAgent:
                 argv = self.recorded_argv()
                 return argv[argv.index("--allowedTools") + 1].split(",")
             case AgentName.DEVIN:
-                pytest.skip("the devin fake arrives with its adapter")
+                config = json.loads((self.run_dir / ".devin" / "config.json").read_text())
+                return config["permissions"]["allow"]
 
 
 def build_agent(name: AgentName, run: RunFunction) -> Agent:
@@ -70,13 +71,11 @@ def build_agent(name: AgentName, run: RunFunction) -> Agent:
         case AgentName.CLAUDE_CODE:
             return ClaudeCode(run)
         case AgentName.DEVIN:
-            pytest.skip("the devin adapter arrives in its own task")
+            return Devin(run)
 
 
 @pytest.fixture
 def fake_agent(name: AgentName, tmp_path: Path) -> FakeAgent:
-    if name not in ADAPTERS:
-        pytest.skip(f"no adapter registered for {name}")
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     record_dir = tmp_path / "record"

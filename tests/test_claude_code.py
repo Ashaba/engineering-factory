@@ -2,7 +2,6 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import FakeAgent
 
 from engineering_factory.agents.base import AgentUnavailable, ProbeOutcome, RunOutcome
 from engineering_factory.agents.claude_code import CLAUDE_DENIED_TOOLS, ClaudeCode
@@ -14,21 +13,6 @@ def name() -> AgentName:
     return AgentName.CLAUDE_CODE
 
 
-def argv_flags(fake: FakeAgent) -> set[str]:
-    argv = fake.recorded_argv()
-    flags: set[str] = set()
-    index = 0
-    while index < len(argv):
-        flag = argv[index]
-        if flag == "-p":
-            flags.add(flag)
-            index += 2
-        else:
-            flags.add(f"{flag}={argv[index + 1]}")
-            index += 2
-    return flags
-
-
 def result_json(**fields: object) -> str:
     return json.dumps({"type": "result", "is_error": False, "result": "ok", **fields})
 
@@ -36,20 +20,28 @@ def result_json(**fields: object) -> str:
 def test_argv(fake_agent):
     fake_agent.agent.run(fake_agent.job())
 
-    assert fake_agent.recorded_argv()[0] == "-p"
-    assert fake_agent.recorded_argv()[1] == "collect the work items"
-    assert argv_flags(fake_agent) >= {
+    assert fake_agent.recorded_argv() == [
         "-p",
-        "--output-format=json",
-        "--setting-sources=project",
-        "--permission-mode=dontAsk",
-        "--permission-prompts=none",
-        "--tools=",
-        "--allowedTools=read_one,read_two",
-        f"--settings={fake_agent.run_dir / 'settings.json'}",
-        "--model=sonnet",
-        "--max-turns=40",
-    }
+        "collect the work items",
+        "--output-format",
+        "json",
+        "--setting-sources",
+        "project",
+        "--permission-mode",
+        "dontAsk",
+        "--permission-prompts",
+        "none",
+        "--tools",
+        "",
+        "--allowedTools",
+        "read_one,read_two",
+        "--settings",
+        str(fake_agent.run_dir / "settings.json"),
+        "--model",
+        "sonnet",
+        "--max-turns",
+        "40",
+    ]
 
 
 def test_settings_file_denies_builtins(fake_agent):

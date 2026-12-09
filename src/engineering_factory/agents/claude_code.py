@@ -13,6 +13,8 @@ from engineering_factory.agents.base import (
     ProcessResult,
     RunFunction,
     RunOutcome,
+    mcp_servers_bytes,
+    read_or_marker,
     run_contained,
 )
 from engineering_factory.report import one_line
@@ -23,7 +25,6 @@ CLAUDE_DENIED_TOOLS = ("Bash", "Edit", "Write", "NotebookEdit", "WebFetch")
 
 VERSION_TIMEOUT = timedelta(seconds=10)
 VERSION_OUTPUT = re.compile(r"(\d+(?:\.\d+)+\S*) \(Claude Code\)")
-MISSING_FILE = b"<missing>"
 
 
 class ClaudeCode:
@@ -118,24 +119,3 @@ def cost_from(body: dict[str, Any] | None) -> Cost:
     if isinstance(usd, bool) or not isinstance(usd, int | float) or not math.isfinite(usd):
         return Unknown()
     return Known(float(usd))
-
-
-def read_or_marker(path: Path) -> bytes:
-    try:
-        return path.read_bytes()
-    except FileNotFoundError:
-        return MISSING_FILE
-
-
-def mcp_servers_bytes(path: Path) -> bytes:
-    raw = read_or_marker(path)
-    if raw == MISSING_FILE:
-        return raw
-    try:
-        parsed: Any = json.loads(raw)
-    except ValueError:
-        return raw
-    if not isinstance(parsed, dict):
-        return raw
-    servers = cast(dict[str, Any], parsed).get("mcpServers")
-    return json.dumps(servers, sort_keys=True, separators=(",", ":")).encode()
