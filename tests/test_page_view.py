@@ -285,6 +285,24 @@ def test_not_rechecked_marker(paths: FactoryPaths) -> None:
     assert row.marker == "not rechecked since 13:04"
 
 
+def test_failed_report_with_an_early_time_still_marks_every_open_row(paths: FactoryPaths) -> None:
+    checked_at = local(8, 13, 0)
+    rows = [
+        item("slack:C0000000000:1", source=SLACK, kind="slack_ask", checked_ago=NOW - checked_at),
+        item("slack:C0000000000:2", source=SLACK, kind="slack_ask", checked_ago=NOW - checked_at),
+    ]
+    ledger = Ledger(paths.ledger_file, {row.key: row for row in rows}, {})
+    attempt = local(8, 14, 30)
+    agent_written = local(8, 9, 30)
+    ledger.apply(SLACK, Failed(agent_written, FailReason.AUTH_REQUIRED, "signed out"), AgentName.CLAUDE_CODE, attempt)
+    ledger.save()
+
+    view = build_view(paths, make_config(SLACK), SPECS, NOW)
+
+    assert [row.state for row in rows_of(view, "Under a day")] == [RowState.NOT_RECHECKED] * 2
+    assert view.sources[0].text == "✗ auth_required at 14:30, rows not rechecked since 13:00"
+
+
 def test_aged_out_marker_and_state(paths: FactoryPaths) -> None:
     view = view_with(paths, [aged_out()])
     row = rows_of(view, "No reply seen")[0]

@@ -238,6 +238,14 @@ def test_failed_report_keeps_items_and_records_attempt(tmp_path: Path) -> None:
     assert status.last_failure == failure
 
 
+def test_failed_report_is_recorded_at_the_attempt_time_not_the_agent_time(tmp_path: Path) -> None:
+    ledger = ledger_with(tmp_path)
+    ledger.apply(SLACK, Failed(EARLIER, FailReason.AUTH_REQUIRED, "sign-in"), AgentName.CLAUDE_CODE, NOW)
+    status = ledger.status(SLACK)
+    assert status is not None
+    assert status.last_failure == Failed(NOW, FailReason.AUTH_REQUIRED, "sign-in")
+
+
 def test_failed_report_before_any_success_has_no_last_ok(tmp_path: Path) -> None:
     ledger = ledger_with(tmp_path)
     ledger.apply(SLACK, Failed(NOW, FailReason.TIMEOUT, "slow"), None, NOW)

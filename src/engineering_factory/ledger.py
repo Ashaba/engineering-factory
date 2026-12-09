@@ -94,7 +94,8 @@ class Ledger:
                     self._apply_item(source, item, now)
             case Failed():
                 last_ok = previous.last_ok if previous else None
-                self._statuses[source] = SourceStatus(now, last_ok, report, agent)
+                # Rows compare against the factory's clock, so the failure keeps the attempt time, not the agent's.
+                self._statuses[source] = SourceStatus(now, last_ok, replace(report, checked_at=now), agent)
 
     def age_out(self, now: datetime, tz: ZoneInfo, days: frozenset[int]) -> None:
         for key, item in self._items.items():
