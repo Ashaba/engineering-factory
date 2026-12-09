@@ -48,6 +48,10 @@ class AgentUnavailable(Exception):
     pass
 
 
+class ProcessNotStopped(Exception):
+    pass
+
+
 class Agent(Protocol):
     name: AgentName
 
@@ -74,6 +78,8 @@ def run_contained(
     timeout: timedelta,
     env: Mapping[str, str] | None = None,
 ) -> ProcessResult:
+    if not cwd.is_dir():
+        raise NotADirectoryError(f"run folder is not a directory: {cwd}")
     try:
         process = subprocess.Popen(
             argv,
@@ -87,13 +93,17 @@ def run_contained(
     except (FileNotFoundError, PermissionError) as error:
         raise AgentUnavailable(f"cannot start {argv[0]}: {error.strerror}") from error
 
-    with process:
+    try:
         try:
             stdout, stderr = process.communicate(timeout=timeout.total_seconds())
         except subprocess.TimeoutExpired:
             stdout, stderr = _stop_group(process)
             return ProcessResult(None, _decode(stdout), _decode(stderr), timed_out=True)
         return ProcessResult(process.returncode, _decode(stdout), _decode(stderr), timed_out=False)
+    finally:
+        for pipe in (process.stdout, process.stderr):
+            if pipe:
+                pipe.close()
 
 
 def _stop_group(process: subprocess.Popen[bytes]) -> tuple[bytes | None, bytes | None]:
@@ -104,17 +114,23 @@ def _stop_group(process: subprocess.Popen[bytes]) -> tuple[bytes | None, bytes |
         pass
     _signal_group(process, signal.SIGKILL)
     try:
-        return process.communicate(timeout=KILL_GRACE.total_seconds())
+        output = process.communicate(timeout=KILL_GRACE.total_seconds())
     except subprocess.TimeoutExpired as stuck:
-        return stuck.stdout, stuck.stderr
+        output = (stuck.stdout, stuck.stderr)
+    if process.poll() is None:
+        raise ProcessNotStopped(f"process {process.pid} is still running after SIGKILL")
+    return output
 
 
 def _signal_group(process: subprocess.Popen[bytes], sig: signal.Signals) -> None:
     try:
         os.killpg(process.pid, sig)
-    except (ProcessLookupError, PermissionError):
-        # Nothing left to signal. macOS reports a group holding only a dead leader as PermissionError.
+    except ProcessLookupError:
         pass
+    except PermissionError as error:
+        # macOS reports a group holding only a dead, unreaped leader this way; poll() reaps it.
+        if process.poll() is None:
+            raise ProcessNotStopped(f"cannot signal process {process.pid}: {error.strerror}") from error
 
 
 def _decode(data: bytes | None) -> str:
