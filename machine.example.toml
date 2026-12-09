@@ -1,0 +1,55 @@
+# Example machine.toml. Copy it to ~/.config/engineering-factory/machine.toml and replace every value.
+# The factory checks the whole file at start and stops with a clear message if anything is wrong.
+
+# Folder that holds persona/beliefs.md and persona/voice.md. The factory reads it and never writes to it.
+persona_path = "/path/to/persona"
+
+# IANA time zone name. Times on the page, the working window and the monthly cap use it.
+time_zone = "America/Chicago"
+
+# When the factory checks sources. days is a range ("mon-fri") or a list ("mon,wed,fri"); start and end are HH:MM.
+working_window = { days = "mon-fri", start = "06:30", end = "18:00" }
+
+# Monthly cap in US dollars for agent runs whose cost is known. At the cap, agent sources are not checked.
+monthly_usd = 300
+
+[page]
+# Port for `engineering-factory serve`. The server listens on 127.0.0.1 only.
+port = 8765
+
+[owner]
+# Your GitHub login. The GitHub source needs it.
+github_login = "me"
+# Your Slack member id. The Slack source needs it.
+slack_user_id = "U0000000000"
+
+# `engineering-factory onboard claude-code` adds this table for you. Add one table per agent this machine uses.
+[agents.claude-code]
+# Model name passed to the agent.
+model = "sonnet"
+# Most turns one run may take.
+max_turns = 40
+# Minutes before a run is stopped.
+timeout_minutes = 15
+
+[sources.github]
+# GitHub host to read. Leave it out for github.com.
+host = "github.com"
+# Optional. Teams (org/team) whose review requests also count. Leave empty unless you want them: team requests can flood the page.
+teams = []
+# Minutes between checks. The tick runs every 15 minutes, so a source is checked at the first tick after this time has passed.
+interval_minutes = 15
+# Hosts a link on the page may point to. Leave it out to use the source's default.
+link_hosts = ["github.com"]
+
+[sources.slack]
+# Agent that reads Slack. It must have a table under [agents].
+agent = "claude-code"
+# Minutes between checks.
+interval_minutes = 30
+# This machine's names for the connector's read tools: search messages, read a thread, read reactions.
+read_tools = ["mcp__slack__search", "mcp__slack__read_thread", "mcp__slack__get_reactions"]
+# A read tool on the same connector that is not in read_tools. The self-test calls it and must see it refused. Leave it out and onboard asks for it.
+probe_tool = "mcp__slack__read_channel"
+# Hosts a link on the page may point to. Leave it out to use the source's default.
+link_hosts = ["slack.com"]
